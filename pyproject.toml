@@ -1,0 +1,108 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nexavoxa"
+dynamic = ["version"]
+description = "The official Python library for the NexaVoxa voice agent API"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "NexaVoxa" }]
+keywords = ["nexavoxa", "voice", "voice-agent", "telephony", "ai", "api", "sdk"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Communications :: Telephony",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = [
+    "httpx>=0.25,<1",
+    "pydantic>=2.5,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "respx>=0.21",
+    "ruff>=0.8",
+    "pyright>=1.1.390",
+    "build>=1.2",
+    "twine>=6",
+]
+
+[project.urls]
+Homepage = "https://nexavoxa.com"
+Dashboard = "https://dashboard.nexavoxa.com/developers"
+
+[tool.hatch.version]
+path = "src/nexavoxa/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nexavoxa"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/nexavoxa",
+    "tests",
+    "scripts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+exclude = ["tests/e2e/e2e.local.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers"
+markers = ["e2e: end-to-end tests against a running NexaVoxa API (skipped without credentials)"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "UP", "B", "C4", "SIM", "RUF", "T20", "PT", "PL"]
+ignore = [
+    "PLR0913", # resource methods mirror the API's request fields one to one
+    "PLR0912",
+    "PLR0911",
+    "PLR2004", # HTTP status codes read better as numbers
+    "PLC0415", # deliberate lazy imports
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR0915", "PLR0917", "PT011", "T20"]
+"scripts/**" = ["T20"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["nexavoxa"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.10"
+typeCheckingMode = "standard"
+strict = ["src"]
+reportMissingTypeStubs = false

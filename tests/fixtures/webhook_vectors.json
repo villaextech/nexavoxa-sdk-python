@@ -1,0 +1,54 @@
+{
+  "about": "Signatures made by the NexaVoxa API's own signing function (HMAC-SHA256 over '<t>.<raw body>', header 't=<t>,v1=<hex>'); api_accepts_at records what the API's own verifier answers at each time. The secrets are test values.",
+  "tolerance_seconds": 300,
+  "vectors": [
+    {
+      "name": "call_ended",
+      "secret": "whsec_test_signing_secret_0001",
+      "timestamp": 1796346603,
+      "body_b64": "eyJpZCI6IndoZF83YzFlOWEzZjViMmQ4ZTQwNjFhMmIzYzQiLCJvYmplY3QiOiJldmVudCIsImV2ZW50IjoiY2FsbC5lbmRlZCIsImFwaV92ZXJzaW9uIjoiMjAyNi0wOS0wMSIsImNyZWF0ZWRfYXQiOiIyMDI2LTEyLTAyVDE1OjAyOjUyLjg4MTkwNyswMDowMCIsImRhdGEiOnsiaWQiOiJjYWxsXzhmM2ExYzJlOWI3ZDRmNjBhMWUyYzNkNCIsIm9iamVjdCI6ImNhbGwiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsImFnZW50X2lkIjo0MiwidG8iOiIrMTQxNTU1NTAxMDAiLCJkdXJhdGlvbl9zZWNzIjoxNTYsImNvc3RfY2VudHMiOjE4LjQsInN1bW1hcnkiOiJNYXJpYSBjb25maXJtZWQgVHVlc2RheSBhdCAzcG0uIENhZlx1MDBlOSBcdTIwMTQgbmFcdTAwZWZ2ZSByXHUwMGU5c3VtXHUwMGU5IFx1MjcxMyIsIm1ldGFkYXRhIjp7ImNybV9pZCI6ImxlYWRfMTIzIn19fQ==",
+      "header": "t=1796346603,v1=05190f5d0471011e94f5f5cb46e2edcaa20b32fa61d3e2c39dbc64cde645b367",
+      "api_accepts_at": {
+        "1796346603": true,
+        "1796346902": true,
+        "1796346304": true,
+        "1796346904": false,
+        "1796346302": false
+      },
+      "api_rejects_tampered_body": true,
+      "api_rejects_wrong_secret": true
+    },
+    {
+      "name": "unicode_raw_utf8",
+      "secret": "whsec_test_signing_secret_0002",
+      "timestamp": 1796346000,
+      "body_b64": "eyJpZCI6IndoZF83YzFlOWEzZjViMmQ4ZTQwNjFhMmIzYzQiLCJvYmplY3QiOiJldmVudCIsImV2ZW50IjoiY2FsbC5lbmRlZCIsImFwaV92ZXJzaW9uIjoiMjAyNi0wOS0wMSIsImNyZWF0ZWRfYXQiOiIyMDI2LTEyLTAyVDE1OjAyOjUyLjg4MTkwNyswMDowMCIsImRhdGEiOnsiaWQiOiJjYWxsXzhmM2ExYzJlOWI3ZDRmNjBhMWUyYzNkNCIsIm9iamVjdCI6ImNhbGwiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJkaXJlY3Rpb24iOiJvdXRib3VuZCIsImFnZW50X2lkIjo0MiwidG8iOiIrMTQxNTU1NTAxMDAiLCJkdXJhdGlvbl9zZWNzIjoxNTYsImNvc3RfY2VudHMiOjE4LjQsInN1bW1hcnkiOiJNYXJpYSBjb25maXJtZWQgVHVlc2RheSBhdCAzcG0uIENhZsOpIOKAlCBuYcOvdmUgcsOpc3Vtw6kg4pyTIiwibWV0YWRhdGEiOnsiY3JtX2lkIjoibGVhZF8xMjMifX19",
+      "header": "t=1796346000,v1=d720c446c2171b8201e94fc6ea89b20f536999c6aa27367510437a2a9128254b",
+      "api_accepts_at": {
+        "1796346000": true,
+        "1796346299": true,
+        "1796345701": true,
+        "1796346301": false,
+        "1796345699": false
+      },
+      "api_rejects_tampered_body": true,
+      "api_rejects_wrong_secret": true
+    },
+    {
+      "name": "empty_object",
+      "secret": "whsec_test_signing_secret_0003",
+      "timestamp": 1800000000,
+      "body_b64": "e30=",
+      "header": "t=1800000000,v1=d6fb01e5b5cb87250da1cd3bb7ee6e2d0db7a3a43af93d3a7735880a806b5670",
+      "api_accepts_at": {
+        "1800000000": true,
+        "1800000299": true,
+        "1799999701": true,
+        "1800000301": false,
+        "1799999699": false
+      },
+      "api_rejects_tampered_body": true,
+      "api_rejects_wrong_secret": true
+    }
+  ]
+}

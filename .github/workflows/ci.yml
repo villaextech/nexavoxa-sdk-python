@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every action is pinned to a full commit SHA; the comment names the release it points to.
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    env:
+      # The contract test fails (instead of skipping) if spec/openapi.json is missing.
+      NEXAVOXA_SPEC_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python }}
+      # pyproject.toml points pyright at .venv.
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[dev]"
+      - name: Lint
+        run: .venv/bin/python -m ruff check .
+      - name: Format
+        run: .venv/bin/python -m ruff format --check .
+      - name: The async resources match their sync source
+        run: .venv/bin/python scripts/gen_async.py --check
+      - name: Type check
+        run: .venv/bin/python -m pyright
+      - name: Unit, contract, retry, paging and webhook tests
+        run: .venv/bin/python -m pytest
+
+  lowest-dependencies:
+    name: Lowest supported httpx and pydantic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.10"
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[dev]" "httpx==0.25.0" "pydantic==2.5.0"
+      - name: Tests
+        run: .venv/bin/python -m pytest
+
+  package:
+    name: Build and install
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+      - name: Build
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+      - name: Check the metadata
+        run: python -m twine check --strict dist/*
+      - name: Install the wheel in a clean environment and use it
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel"
+          "$RUNNER_TEMP/wheel/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/wheel/bin/python" -I scripts/smoke_installed.py
+      # Every public symbol of the installed package has a known type (score 100%).
+      - name: Type completeness of the installed package
+        run: |
+          "$RUNNER_TEMP/wheel/bin/python" -m pip install pyright
+          cd "$RUNNER_TEMP"
+          PATH="$RUNNER_TEMP/wheel/bin:$PATH" python -m pyright --verifytypes nexavoxa --ignoreexternal
+      - name: Install the sdist in a clean environment and use it
+        run: |
+          python -m venv "$RUNNER_TEMP/sdist"
+          "$RUNNER_TEMP/sdist/bin/python" -m pip install dist/*.tar.gz
+          "$RUNNER_TEMP/sdist/bin/python" -I scripts/smoke_installed.py
