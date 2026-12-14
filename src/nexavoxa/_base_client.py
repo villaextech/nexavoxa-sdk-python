@@ -156,6 +156,14 @@ def normalize_timeout(value: object) -> float | httpx.Timeout | None:
 
 def _check_base_url(base_url: str) -> str:
     base_url = base_url.strip().rstrip("/")
+    if _has_user_info(base_url):
+        # Not echoed: the address holds a password.
+        msg = (
+            "base_url must not hold a user name or password (user:password@host); the API key "
+            "is the only credential. The address is not shown here, to keep the password out "
+            "of logs."
+        )
+        raise NexaVoxaError(msg)
     try:
         parts = urlsplit(base_url)
         host = parts.hostname
@@ -170,6 +178,25 @@ def _check_base_url(base_url: str) -> str:
         )
         raise NexaVoxaError(msg)
     return base_url
+
+
+def _has_user_info(url: str) -> bool:
+    """Whether the address has a user name or password before its host.
+
+    Checked on the text too, so an address urlsplit cannot read is not echoed with a password
+    in it either.
+    """
+    start = url.find("//")
+    for char in url[start + 2 if start >= 0 else 0 :]:
+        if char == "@":
+            return True
+        if char in "/?#\\":
+            break  # the end of the host part
+    try:
+        parts = urlsplit(url)
+        return parts.username is not None or parts.password is not None
+    except ValueError:
+        return False
 
 
 def _text_message(status: int, text: str) -> str:
@@ -274,8 +301,8 @@ class BaseClient:
         return self.api_key.startswith(SANDBOX_KEY_PREFIX)
 
     def __repr__(self) -> str:
-        shown = f"{self.api_key[:9]}..." if len(self.api_key) > 12 else "***"
-        return f"{type(self).__name__}(base_url={self.base_url!r}, api_key={shown!r})"
+        prefix = SANDBOX_KEY_PREFIX if self.is_sandbox else "nxa_"
+        return f"{type(self).__name__}(base_url={self.base_url!r}, api_key={prefix + '****'!r})"
 
     # -- building -----------------------------------------------------------
 
