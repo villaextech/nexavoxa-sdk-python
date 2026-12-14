@@ -3,6 +3,13 @@
 This library follows [semantic versioning](https://semver.org). While the major version is 0, a
 minor release can change the library's interface. A patch release never does.
 
+## Unreleased
+
+- `repr()` of a client shows only the key's prefix (`nxa_test_****` or `nxa_****`), as the Node.js
+  library does. It showed the first 9 characters, which for a live key included 5 secret ones.
+- `base_url` refuses an address with a user name or password in it (`https://user:pass@host`). The
+  API key is the only credential, and the error does not repeat the address.
+
 ## 0.1.0 (2026-12-07)
 
 The first release.

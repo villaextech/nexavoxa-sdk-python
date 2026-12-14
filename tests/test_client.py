@@ -98,9 +98,52 @@ def test_negative_max_retries() -> None:
         NexaVoxa(api_key="nxa_test_x", max_retries=-1)
 
 
-def test_repr_does_not_show_the_key() -> None:
-    client = NexaVoxa(api_key="nxa_test_supersecretvalue_123456")
-    assert "supersecretvalue" not in repr(client)
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user@api.nexavoxa.com",
+        "https://user:hunter2@api.nexavoxa.com",
+        "https://:hunter2@api.nexavoxa.com/",
+        "http://user:hunter2@localhost:8003",
+        "https://user:hunter2@[::1",  # unreadable by urlsplit: still not echoed
+    ],
+)
+def test_base_url_with_a_password_is_refused_and_not_echoed(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for make in (
+        lambda: NexaVoxa(api_key="nxa_test_x", base_url=url),
+        lambda: AsyncNexaVoxa(api_key="nxa_test_x", base_url=url),
+    ):
+        with pytest.raises(nexavoxa.NexaVoxaError, match="user name or password") as caught:
+            make()
+        assert "hunter2" not in str(caught.value)
+        assert url not in str(caught.value)
+    monkeypatch.setenv("NEXAVOXA_BASE_URL", url)
+    with pytest.raises(nexavoxa.NexaVoxaError, match="user name or password"):
+        NexaVoxa(api_key="nxa_test_x")
+
+
+def test_an_at_sign_after_the_host_is_allowed() -> None:
+    url = "https://api.example.com/proxy/@team"
+    assert NexaVoxa(api_key="nxa_test_x", base_url=url).base_url == url
+
+
+@pytest.mark.parametrize(
+    ("key", "shown"),
+    [
+        ("nxa_test_supersecretvalue_123456", "nxa_test_****"),
+        ("nxa_supersecretvalue_123456", "nxa_****"),
+        ("nxa_ab", "nxa_****"),
+        ("abc", "nxa_****"),
+    ],
+)
+def test_repr_shows_only_the_key_prefix(key: str, shown: str) -> None:
+    for client in (NexaVoxa(api_key=key), AsyncNexaVoxa(api_key=key)):
+        text = repr(client)
+        assert f"api_key={shown!r}" in text
+        assert "supersecret" not in text
+        assert key not in text
 
 
 def test_default_and_custom_headers(mock_api: respx.MockRouter) -> None:
