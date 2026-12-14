@@ -62,5 +62,13 @@ library update.
 1. Replace `spec/openapi.json` with the current document.
 2. Run the tests. When the contract test fails, add the missing operation to the library, with
    tests, before releasing.
-3. The Node.js library ([`nexavoxa` on npm](https://www.npmjs.com/package/nexavoxa)) keeps its own
-   copy of the document: update it there too.
+3. The Node.js library ([`nexavoxa` on npm](https://www.npmjs.com/package/nexavoxa)) and the .NET
+   library ([`NexaVoxa` on NuGet](https://www.nuget.org/packages/NexaVoxa)) keep their own copies
+   of the document: update them there too.
+
+Every day, `.github/workflows/spec-drift.yml` compares `spec/openapi.json` with the document the
+live API serves. When they differ, it opens one issue, "The live API's spec differs from
+spec/openapi.json", that lists the operations and schemas that changed. It updates that issue
+each day, and closes it when the copies match again. GitHub switches scheduled workflows off after
+60 days without activity in a public repository; if that happens, switch it back on in the Actions
+tab. Run it by hand there too ("Run workflow") after an API release.
