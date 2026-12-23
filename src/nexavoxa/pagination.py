@@ -43,7 +43,7 @@ class _BasePage(Generic[M]):
         data: list[M],
         has_more: bool,
         raw: dict[str, Any],
-        cursor_field: str,
+        cursor_field: str | None,
         request_id: str | None,
     ) -> None:
         self.data = data
@@ -59,10 +59,16 @@ class _BasePage(Generic[M]):
 
     @property
     def next_cursor(self) -> str | None:
-        """The ``starting_after`` for the next page, or ``None`` on the last page."""
+        """The ``starting_after`` for the next page, or ``None`` on the last page.
+
+        The list's own ``next_starting_after``. When the API leaves it out, the last item's
+        id (for campaign results, its ``to``).
+        """
         if not self.has_more or not self.data:
             return None
-        value = getattr(self.data[-1], self._cursor_field, None)
+        value: object = self.raw.get("next_starting_after")
+        if value is None and self._cursor_field is not None:
+            value = getattr(self.data[-1], self._cursor_field, None)
         if value is None:
             return None
         return str(value)
@@ -86,7 +92,7 @@ class SyncPage(_BasePage[M]):
         data: list[M],
         has_more: bool,
         raw: dict[str, Any],
-        cursor_field: str,
+        cursor_field: str | None,
         request_id: str | None,
         fetch_page: Callable[[str], SyncPage[M]],
     ) -> None:
@@ -132,7 +138,7 @@ class AsyncPage(_BasePage[M]):
         data: list[M],
         has_more: bool,
         raw: dict[str, Any],
-        cursor_field: str,
+        cursor_field: str | None,
         request_id: str | None,
         fetch_page: Callable[[str], Awaitable[AsyncPage[M]]],
     ) -> None:

@@ -34,28 +34,46 @@ __all__ = [
     "AvailablePhoneNumberList",
     "Balance",
     "Call",
+    "CallAction",
     "CallCost",
     "CallCostLine",
     "CallErasure",
+    "CallEvent",
     "CallOutcome",
     "CallRecording",
     "Campaign",
     "CampaignProgress",
     "CampaignResult",
     "CapturedData",
+    "Contact",
+    "Conversation",
+    "ConversationCall",
+    "ConversationContact",
+    "ConversationItem",
+    "ConversationItemList",
+    "ConversationLastItem",
+    "ConversationNote",
     "DocumentError",
     "EnableRepliesResult",
+    "InboundConfigTestResult",
     "KnowledgeBase",
     "KnowledgeBaseDocument",
     "ListObject",
+    "Message",
+    "MessageError",
+    "MissedCall",
     "NexaVoxaModel",
     "NumberCapabilities",
+    "OptOutStatus",
     "PhoneNumber",
     "PhoneNumberList",
     "PurchasedPhoneNumber",
+    "ReplyChannel",
     "ReplyNumberStatus",
     "ReplyStatus",
     "SentimentScore",
+    "SipTrunk",
+    "SipTrunkList",
     "TopUpLink",
     "TranscriptEntry",
     "Usage",
@@ -391,6 +409,44 @@ class WebCall(NexaVoxaModel):
     sandbox: bool | None = None
 
 
+class CallAction(NexaVoxaModel):
+    """A command sent to a live call (``end``, ``mute``, ``unmute``, ``say``, ``transfer``).
+
+    ``status`` is ``done`` for ``mute`` and ``unmute``; ``started`` for the others, which have
+    only begun when the API answers. How a ``transfer`` went is a ``call.transfer`` event on
+    ``calls.events``.
+    """
+
+    id: str
+    """The command's id (``cmd_...``)."""
+    object: str | None = None
+    call_id: str | None = None
+    action: str | None = None
+    status: str | None = None
+    agent_muted: bool | None = None
+    caller_muted: bool | None = None
+    sandbox: bool | None = None
+
+
+class CallEvent(NexaVoxaModel):
+    """One event from ``calls.events``: what just happened on a live call.
+
+    ``event`` says what ``data`` holds: ``call.status``, ``transcript``, ``agent.state``,
+    ``tool.started``, ``tool.finished``, ``mute.changed``, ``call.transfer``,
+    ``command.result`` or ``call.ended`` (always the last). New kinds can be added: skip
+    one you do not know.
+    """
+
+    id: str | None = None
+    """The id to resume after (``Last-Event-ID``). ``None`` for an event of the API's own,
+    which can't be resumed from."""
+    object: str | None = None
+    event: str | None = None
+    call_id: str | None = None
+    created_at: str | None = None
+    data: dict[str, Any] | None = None
+
+
 # ---------------------------------------------------------------------------
 # Campaigns
 # ---------------------------------------------------------------------------
@@ -450,6 +506,15 @@ class PhoneNumber(NexaVoxaModel):
     provider: str | None = None
     status: str | None = None
     last_inbound_at: str | None = None
+    inbound_config_url: str | None = None
+    """The address asked which agent answers each inbound call, or ``None`` (off)."""
+    inbound_config_last_error: str | None = None
+    """Why the last request to ``inbound_config_url`` failed, if it did."""
+    inbound_config_last_error_at: str | None = None
+    inbound_config_secret: str | None = None
+    """The secret that signs inbound config requests. Shown once: by
+    ``phone_numbers.update`` when the webhook is first set, and by
+    ``phone_numbers.rotate_inbound_config_secret``. Store it."""
 
 
 class PhoneNumberList(ListObject[PhoneNumber]):
@@ -508,6 +573,216 @@ class EnableRepliesResult(NexaVoxaModel):
     onTwilio: bool | None = None  # noqa: N815
     repliesOn: bool | None = None  # noqa: N815
     changed: bool | None = None
+
+
+# ---------------------------------------------------------------------------
+# SIP trunks
+# ---------------------------------------------------------------------------
+
+
+class SipTrunk(NexaVoxaModel):
+    """An outbound SIP trunk: pass its ``id`` as ``from_trunk_id`` to place calls on it."""
+
+    id: str
+    object: str | None = None
+    name: str | None = None
+    address: str | None = None
+    """Your provider's SIP host, e.g. ``example.pstn.twilio.com``."""
+    numbers: list[str] | None = None
+    auth_username: str | None = None
+    has_password: bool | None = None
+    """Whether a password is set. The password itself is never returned."""
+
+
+class SipTrunkList(ListObject[SipTrunk]):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Contacts
+# ---------------------------------------------------------------------------
+
+
+class Contact(NexaVoxaModel):
+    """Someone who called, texted or wrote to you, or whom you added."""
+
+    id: int
+    object: str | None = None
+    name: str | None = None
+    display_name: str | None = None
+    """Always set: the name, else the number, else the email address."""
+    phone: str | None = None
+    email: str | None = None
+    status: str | None = None
+    """``new``, ``active``, ``customer`` or ``lost``."""
+    source: str | None = None
+    """How they first reached you, e.g. ``call`` or ``manual``."""
+    tags: list[str] | None = None
+    sms_opted_out: bool | None = None
+    """True after they replied STOP: ``messages.send`` refuses them."""
+    sms_opted_out_at: str | None = None
+    call_count: int | None = None
+    first_seen_at: str | None = None
+    last_seen_at: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    notes: str | None = None
+    """Not in lists: ``contacts.get``, ``create`` and ``update`` return it."""
+    created: bool | None = None
+    """``contacts.create`` only: ``False`` when you already had this contact, which is then
+    returned unchanged."""
+
+
+# ---------------------------------------------------------------------------
+# Messages
+# ---------------------------------------------------------------------------
+
+
+class MessageError(NexaVoxaModel):
+    code: int | None = None
+    """Twilio's error code, e.g. ``30007``, when Twilio gave one."""
+    message: str | None = None
+
+
+class Message(NexaVoxaModel):
+    """A text message, or a message in a conversation (website chat, Facebook, Instagram)."""
+
+    id: int
+    object: str | None = None
+    channel: str | None = None
+    """``sms``, ``widget`` (your website chat), ``facebook`` or ``instagram``."""
+    direction: str | None = None
+    """``inbound`` (they sent it) or ``outbound`` (you did)."""
+    from_: str | None = Field(default=None, alias="from")
+    """The sender's number (the API's ``from``)."""
+    to: str | None = None
+    contact_id: int | None = None
+    body: str | None = None
+    """Empty once your data-retention period has removed the words."""
+    status: str | None = None
+    """``queued``, ``sent``, ``delivered`` or ``failed`` for a text you sent, ``received``
+    for one you got."""
+    error: MessageError | None = None
+    """Why a text failed."""
+    source: str | None = None
+    """Who sent it, e.g. ``owner``, ``inbox``, an agent or a campaign."""
+    sandbox: bool | None = None
+    created_at: str | None = None
+
+
+class OptOutStatus(NexaVoxaModel):
+    """Whether a number replied STOP to you. Only they can undo it, by texting START."""
+
+    object: str | None = None
+    number: str | None = None
+    opted_out: bool | None = None
+    opted_out_at: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Conversations
+# ---------------------------------------------------------------------------
+
+
+class ConversationContact(NexaVoxaModel):
+    id: int | None = None
+    name: str | None = None
+    display_name: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    status: str | None = None
+    sms_opted_out: bool | None = None
+
+
+class ConversationLastItem(NexaVoxaModel):
+    """The newest thing in a conversation, as ``conversations.list`` shows it."""
+
+    type: str | None = None
+    """``message``, ``call``, ``missed_call`` or ``note``."""
+    channel: str | None = None
+    direction: str | None = None
+    preview: str | None = None
+    created_at: str | None = None
+
+
+class ReplyChannel(NexaVoxaModel):
+    """A channel you can (or can't, and why) answer a conversation on."""
+
+    channel: str | None = None
+    can_reply: bool | None = None
+    reason: str | None = None
+
+
+class ConversationCall(NexaVoxaModel):
+    """A call in a conversation. ``content_visible`` false: the summary, the caller's words
+    and the recording are left out, as in the Call Log."""
+
+    id: str | None = None
+    """``None`` when ``calls.get`` would not show you this call."""
+    agent_name: str | None = None
+    duration_secs: float | None = None
+    outcome: str | None = None
+    content_visible: bool | None = None
+    outcome_detail: str | None = None
+    summary: str | None = None
+    caller_said: str | None = None
+    has_recording: bool | None = None
+
+
+class MissedCall(NexaVoxaModel):
+    id: int | None = None
+    reason: str | None = None
+    texted_back: bool | None = None
+
+
+class ConversationNote(NexaVoxaModel):
+    """A note your team wrote. It is never sent."""
+
+    id: int | None = None
+    body: str | None = None
+    author: str | None = None
+
+
+class ConversationItem(NexaVoxaModel):
+    """One thing in a conversation, filled in under the name of its ``type``."""
+
+    object: str | None = None
+    type: str | None = None
+    """``message``, ``call``, ``missed_call`` or ``note``."""
+    created_at: str | None = None
+    message: Message | None = None
+    call: ConversationCall | None = None
+    missed_call: MissedCall | None = None
+    note: ConversationNote | None = None
+
+
+class ConversationItemList(ListObject[ConversationItem]):
+    """A page of a conversation's items, newest first.
+
+    While ``has_more`` is true, pass ``next_starting_after`` to ``conversations.get`` as
+    ``starting_after`` for the next page.
+    """
+
+    has_more: bool | None = None
+    next_starting_after: str | None = None
+
+
+class Conversation(NexaVoxaModel):
+    """Everything between you and one contact. Its ``id`` is the contact's id."""
+
+    id: int
+    object: str | None = None
+    contact: ConversationContact | None = None
+    last_item: ConversationLastItem | None = None
+    """In ``conversations.list`` only."""
+    unread_count: int | None = None
+    last_read_at: str | None = None
+    read_up_to: str | None = None
+    reply_channels: list[ReplyChannel] | None = None
+    default_channel: str | None = None
+    """Where ``conversations.reply`` answers when you name no channel."""
+    items: ConversationItemList | None = None
+    """``conversations.get`` only: one page of what is in it."""
 
 
 # ---------------------------------------------------------------------------
@@ -625,6 +900,27 @@ class WebhookEvent(NexaVoxaModel):
     api_version: str | None = None
     created_at: str | None = None
     data: dict[str, Any] | None = None
+
+
+class InboundConfigTestResult(NexaVoxaModel):
+    """What ``phone_numbers.test_inbound_config`` sent your server and made of its answer.
+
+    ``ok`` false: ``error`` says why, and the number's own agent would answer the call.
+    """
+
+    object: str | None = None
+    ok: bool | None = None
+    error: str | None = None
+    agent_id: int | None = None
+    """The agent that would answer."""
+    contact_name: str | None = None
+    variables: dict[str, Any] | None = None
+    overrides: dict[str, Any] | None = None
+    response_status: int | None = None
+    """The HTTP status your server answered with."""
+    duration_ms: float | None = None
+    request: WebhookEvent | None = None
+    """The signed sample request sent to your server (``data.test`` is true)."""
 
 
 # ---------------------------------------------------------------------------

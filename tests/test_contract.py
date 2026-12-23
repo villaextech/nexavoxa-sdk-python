@@ -7,19 +7,24 @@
   (the document lists an ``Idempotency-Key`` header), paging and authentication.
 - Every registry entry is a real method on both clients, and the clients have no
   API-calling method outside the registry.
+- Every example answer in the document parses into the model its method returns, and every
+  field in it has a name on that model.
 """
 
 from __future__ import annotations
 
 import inspect
 import json
+import keyword
 import os
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from nexavoxa import AsyncNexaVoxa, NexaVoxa
+from nexavoxa import models as m
 from nexavoxa._base_client import AsyncAPIResource, SyncAPIResource
 from nexavoxa._registry import EXCLUDED, OPERATIONS
 
@@ -80,7 +85,7 @@ def test_every_method_is_a_spec_operation() -> None:
 
 
 def test_spec_has_the_expected_shape() -> None:
-    # 57 operations at the time of writing: 56 methods plus POST /v1/mcp.
+    # 86 operations at the time of writing: 85 methods plus POST /v1/mcp.
     assert len(_spec_operations()) == len(OPERATIONS) + len(EXCLUDED)
 
 
@@ -93,6 +98,9 @@ def test_registry_entry_matches_spec(name: str) -> None:
     assert entry.idempotent == ("Idempotency-Key" in headers), "Idempotency-Key rule differs"
     assert entry.paged == ({"limit", "starting_after"} <= query), "paging differs"
     assert entry.auth == bool(op.get("security")), "authentication differs"
+    success = next(r for status, r in op["responses"].items() if status.startswith("2"))
+    streamed = "text/event-stream" in success.get("content", {})
+    assert entry.stream == streamed, "event stream differs"
     # Path parameters in the template are exactly the document's.
     assert _param_names(op, "path") == {
         part[1:-1] for part in entry.path.split("/") if part.startswith("{")
@@ -154,4 +162,63 @@ def test_spec_required_body_fields_are_required_arguments() -> None:
             assert param is not None, f"{entry.name} has no argument {required}"
             assert param.default is inspect.Parameter.empty, f"{entry.name}({required}) optional"
         for prop in schema.get("properties", {}):
-            assert prop in signature.parameters, f"{entry.name} can't send {prop}"
+            # A field named like a Python keyword is the argument with a "_": from -> from_.
+            arg = f"{prop}_" if keyword.iskeyword(prop) else prop
+            assert arg in signature.parameters, f"{entry.name} can't send {prop}"
+
+
+# What every list answer has around its items, also on the short lists that come whole.
+LIST_ENVELOPE = {"object", "data", "has_more", "next_starting_after"}
+
+
+def _unknown_fields(model: BaseModel, where: str = "") -> set[str]:
+    found = {f"{where}{name}" for name in model.model_extra or {}}
+    for name in type(model).model_fields:
+        value = getattr(model, name)
+        values = value if isinstance(value, list) else [value]
+        for v in values:  # pyright: ignore[reportUnknownVariableType]
+            if isinstance(v, BaseModel):
+                found |= _unknown_fields(v, f"{where}{name}.")
+    return found
+
+
+def _returned_model(annotation: str) -> tuple[type[BaseModel], bool]:
+    """The model a method returns, from its annotation; True when it is a page of them."""
+    paged = annotation.startswith("SyncPage[")
+    name = annotation.removeprefix("SyncPage[").removesuffix("]")
+    model = getattr(m, name)
+    assert isinstance(model, type), annotation
+    assert issubclass(model, BaseModel), annotation
+    return model, paged
+
+
+def test_spec_examples_parse_into_the_models() -> None:
+    """Each example answer parses into its method's model, with no field left unnamed.
+
+    When the API adds a response field, this fails until the model names it.
+    """
+    client = NexaVoxa(api_key="nxa_test_x", base_url="https://api.test")
+    methods = _resource_methods(client)
+    checked = 0
+    for entry in OPERATIONS.values():
+        annotation = inspect.signature(methods[entry.name]).return_annotation
+        if annotation == "None" or entry.stream:
+            continue
+        model, paged = _returned_model(annotation)
+        op = _spec_operations()[(entry.method, entry.path)]
+        for status, response in op["responses"].items():
+            example = response.get("content", {}).get("application/json", {}).get("example")
+            if not status.startswith("2") or example is None:
+                continue
+            checked += 1
+            if paged:
+                assert set(example) <= LIST_ENVELOPE, (entry.name, status)
+                items = [model.model_validate(item) for item in example["data"]]
+                unknown = set().union(*(_unknown_fields(item) for item in items))
+            else:
+                unknown = _unknown_fields(model.model_validate(example))
+                if issubclass(model, m.ListObject):
+                    unknown -= LIST_ENVELOPE
+            assert not unknown, f"{entry.name} {status}: {model.__name__} lacks {sorted(unknown)}"
+    # 71 at the time of writing: a few answers in the document have a schema and no example.
+    assert checked > 60

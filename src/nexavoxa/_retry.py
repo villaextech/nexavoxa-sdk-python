@@ -6,9 +6,11 @@ The policy, the same in every NexaVoxa SDK:
   408, 429, 500, 502, 503 or 504. A DELETE whose first try succeeded but whose answer was
   lost is sent again, and that retry can raise ``NotFoundError``.
 - Writes (POST, PATCH) carry an ``Idempotency-Key``. The API stores each write's answer
-  under its key and replays it to a retry, except answers 5xx, 401, 402, 403 and 429, which
-  it does not store (a retry after those runs the write again). It gives a body over 1 MiB
-  no idempotency at all. So a write is retried only:
+  under its key and replays it to a retry. A write refused before it did anything (401, 402,
+  403, 429, a 503 sent before acting) frees the key, so a retry runs. A write that may have
+  taken effect before it failed (a 500 or 502, or one whose answer never came) keeps the key
+  for 24 hours: a retry with it gets 409 ``idempotency_result_unknown`` and nothing runs. A
+  body over 1 MiB gets no idempotency at all. So a write is retried only:
 
   - when the API refused it before acting: 429, 503, or 409 ``idempotency_in_progress``
     (the first try with the same key is still running);
@@ -16,7 +18,9 @@ The policy, the same in every NexaVoxa SDK:
   - after a timeout or a dropped connection, only when it carries a key and its body is
     at most 1 MiB, so that the API answers the retry from its record.
 
-  A 500, 502 or 504 on a write is raised, not retried: the write may have happened.
+  A 500, 502 or 504 on a write is raised, not retried: the write may have happened. So is
+  409 ``idempotency_result_unknown``: the caller checks whether it happened, and sends it
+  again with a new key only if it did not. No other 409 is retried either.
 - ``calls.create_browser`` cannot carry a key: it is retried only when it never reached
   the API, or on 429.
 - A ``Retry-After`` longer than ``MAX_RETRY_AFTER`` is not waited for: the error is raised
@@ -41,6 +45,8 @@ RequestKind = Literal["read", "write", "unauthenticated_write"]
 Idempotency-Key). ``unauthenticated_write``: ``calls.create_browser``, which cannot."""
 
 READ_RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+# The one 409 worth another try: the first request with this key is still running.
+IDEMPOTENCY_IN_PROGRESS = "idempotency_in_progress"
 # Answers that mean the API refused the write before acting on it.
 WRITE_RETRY_STATUSES = frozenset({429, 503})
 UNAUTHENTICATED_WRITE_RETRY_STATUSES = frozenset({429})
@@ -108,7 +114,9 @@ def should_retry_response(response: httpx.Response, *, kind: RequestKind) -> boo
     if kind == "unauthenticated_write":
         return status in UNAUTHENTICATED_WRITE_RETRY_STATUSES
     if status == 409:
-        return error_code(response) == "idempotency_in_progress"
+        # Never idempotency_result_unknown: the first request may have taken effect, and the
+        # same key would only get the same answer.
+        return error_code(response) == IDEMPOTENCY_IN_PROGRESS
     return status in WRITE_RETRY_STATUSES
 
 

@@ -14,6 +14,7 @@ USER_AGENT = f"nexavoxa-python/{__version__}"
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 REQUEST_ID_HEADER = "X-Request-Id"
+LAST_EVENT_ID_HEADER = "Last-Event-ID"
 REPLAYED_HEADER = "Idempotent-Replayed"
 SIGNATURE_HEADER = "X-NexaVoxa-Signature"
 

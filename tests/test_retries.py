@@ -4,6 +4,8 @@ Reads and deletes are retried after connection errors, timeouts, 408, 429 and 5x
 are retried only when the API refused them before acting (429, 503, 409
 ``idempotency_in_progress``), never received them, or (keyed, at most 1 MiB) timed out.
 A 500, 502 or 504 on a write is raised. ``calls.create_browser``: never-sent and 429 only.
+A 409 ``idempotency_result_unknown`` (the API cannot tell whether a keyed write happened) is
+never retried, on any method.
 """
 
 from __future__ import annotations
@@ -162,6 +164,57 @@ def test_409_idempotency_in_progress_is_retried(
     assert route.call_count == 2
     assert clock.sleeps == [1.0]
     assert len(set(keys_of(route))) == 1
+
+
+def test_409_idempotency_result_unknown_is_raised_not_retried(
+    client: NexaVoxa, mock_api: respx.MockRouter, clock: FakeClock
+) -> None:
+    # The first try under this key failed with a 500 or 502, or its answer was lost: the API
+    # cannot say whether the call was placed, so the SDK must not guess either.
+    route = mock_api.post("/v1/calls").mock(return_value=error(409, "idempotency_result_unknown"))
+    with pytest.raises(nexavoxa.ConflictError) as raised:
+        client.calls.create(agent_id=42, to="+14155550100")
+    assert raised.value.code == "idempotency_result_unknown"
+    assert raised.value.status_code == 409
+    assert raised.value.request_id == "req_e"
+    assert route.call_count == 1
+    assert clock.sleeps == []
+
+
+def test_a_replay_after_a_timeout_can_end_in_idempotency_result_unknown(
+    client: NexaVoxa, mock_api: respx.MockRouter, clock: FakeClock
+) -> None:
+    # The replay by key is answered with the 409, which is raised: no third try.
+    route = mock_api.post("/v1/calls/call_1/transfer").mock(
+        side_effect=[httpx.ReadTimeout("slow"), error(409, "idempotency_result_unknown")]
+    )
+    with pytest.raises(nexavoxa.ConflictError) as raised:
+        client.calls.transfer("call_1", to="+14155550199")
+    assert raised.value.code == "idempotency_result_unknown"
+    assert route.call_count == 2
+    assert len(set(keys_of(route))) == 1
+
+
+@pytest.mark.parametrize("code", ["idempotency_result_unknown", "call_not_live", "conflict"])
+def test_a_409_on_a_read_is_not_retried(
+    code: str, client: NexaVoxa, mock_api: respx.MockRouter, clock: FakeClock
+) -> None:
+    route = mock_api.get("/v1/calls/call_1").mock(return_value=error(409, code))
+    with pytest.raises(nexavoxa.ConflictError):
+        client.calls.get("call_1")
+    assert route.call_count == 1
+
+
+def test_a_live_call_command_that_timed_out_at_the_agent_is_raised(
+    client: NexaVoxa, mock_api: respx.MockRouter, clock: FakeClock
+) -> None:
+    # 504 agent_timeout: the API frees the key, so you may send it again with the same key;
+    # the SDK leaves that to you, as with every 5xx on a write.
+    route = mock_api.post("/v1/calls/call_1/say").mock(return_value=error(504, "agent_timeout"))
+    with pytest.raises(nexavoxa.APIError) as raised:
+        client.calls.say("call_1", text="One moment.")
+    assert raised.value.code == "agent_timeout"
+    assert route.call_count == 1
 
 
 def test_a_408_on_a_write_is_not_retried(client: NexaVoxa, mock_api: respx.MockRouter) -> None:
@@ -546,6 +599,19 @@ async def test_async_5xx_on_a_write_is_not_retried(
     with pytest.raises(nexavoxa.InternalServerError):
         await async_client.calls.create(agent_id=42, to="+14155550100")
     assert route.call_count == 1
+
+
+async def test_async_409_idempotency_result_unknown_is_not_retried(
+    async_client: AsyncNexaVoxa, mock_api: respx.MockRouter, clock: FakeClock
+) -> None:
+    route = mock_api.post("/v1/messages").mock(
+        side_effect=[httpx.ReadTimeout("slow"), error(409, "idempotency_result_unknown")]
+    )
+    with pytest.raises(nexavoxa.ConflictError) as raised:
+        await async_client.messages.send(to="+14155550123", body="Hi")
+    assert raised.value.code == "idempotency_result_unknown"
+    assert route.call_count == 2
+    assert len(set(keys_of(route))) == 1
 
 
 async def test_async_keyed_write_timeout_is_replayed(

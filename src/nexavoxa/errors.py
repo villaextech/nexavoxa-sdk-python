@@ -127,7 +127,12 @@ class NotFoundError(APIError):
 
 
 class ConflictError(APIError):
-    """409: the object is not in a state that allows this (``conflict``, ``in_use``, ...)."""
+    """409: the object is not in a state that allows this (``conflict``, ``in_use``, ...).
+
+    ``code`` ``idempotency_result_unknown``: a request with the same Idempotency-Key failed
+    in a way that may have taken effect (a 500, 502, or no answer), and nothing ran this
+    time. Check whether it happened; if it did not, send it again with a new key.
+    """
 
 
 class UnprocessableEntityError(APIError):
@@ -149,7 +154,8 @@ class InternalServerError(APIError):
     """5xx: something failed on the API's side or at a provider it depends on.
 
     On a write (POST, PATCH) it is raised, not retried: the write may have been carried
-    out, and the API does not keep a 5xx under the Idempotency-Key.
+    out. A retry with the same Idempotency-Key would get 409 ``idempotency_result_unknown``:
+    check whether it happened, then send it again with a new key if it did not.
     """
 
 

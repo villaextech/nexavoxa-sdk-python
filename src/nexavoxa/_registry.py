@@ -23,10 +23,14 @@ class Operation:
     idempotent: bool = False
     #: A paged list (``limit``/``starting_after``, ``has_more``).
     paged: bool = False
-    #: Field of the last item on a page that the next page starts after.
-    cursor: str = "id"
+    #: Where the next page starts when the API sends no ``next_starting_after``: after this
+    #: field of the page's last item. ``None``: the cursor is a place in the list, not a
+    #: field (conversations), so there is nothing to fall back on.
+    cursor: str | None = "id"
     #: Sends the API key. False only for the browser-call route (publishable key).
     auth: bool = True
+    #: The answer is a ``text/event-stream`` (``calls.events``).
+    stream: bool = False
 
 
 _OPERATIONS: tuple[Operation, ...] = (
@@ -56,6 +60,13 @@ _OPERATIONS: tuple[Operation, ...] = (
     Operation("calls.set_outcome", "PATCH", "/v1/calls/{call_id}/outcome", idempotent=True),
     Operation("calls.create_web", "POST", "/v1/calls/web", idempotent=True),
     Operation("calls.create_browser", "POST", "/v1/calls/web/browser", auth=False),
+    # Calls in progress
+    Operation("calls.events", "GET", "/v1/calls/{call_id}/events", stream=True),
+    Operation("calls.end", "POST", "/v1/calls/{call_id}/end", idempotent=True),
+    Operation("calls.mute", "POST", "/v1/calls/{call_id}/mute", idempotent=True),
+    Operation("calls.unmute", "POST", "/v1/calls/{call_id}/unmute", idempotent=True),
+    Operation("calls.say", "POST", "/v1/calls/{call_id}/say", idempotent=True),
+    Operation("calls.transfer", "POST", "/v1/calls/{call_id}/transfer", idempotent=True),
     # Campaigns
     Operation("campaigns.create", "POST", "/v1/campaigns", idempotent=True),
     Operation("campaigns.list", "GET", "/v1/campaigns", paged=True),
@@ -88,6 +99,67 @@ _OPERATIONS: tuple[Operation, ...] = (
         "phone_numbers.enable_replies",
         "POST",
         "/v1/phone-numbers/{number_id}/enable-replies",
+        idempotent=True,
+    ),
+    Operation("phone_numbers.get", "GET", "/v1/phone-numbers/{number_id}"),
+    Operation("phone_numbers.update", "PATCH", "/v1/phone-numbers/{number_id}", idempotent=True),
+    Operation("phone_numbers.delete", "DELETE", "/v1/phone-numbers/{number_id}"),
+    Operation(
+        "phone_numbers.unassign",
+        "POST",
+        "/v1/phone-numbers/{number_id}/unassign",
+        idempotent=True,
+    ),
+    Operation(
+        "phone_numbers.rotate_inbound_config_secret",
+        "POST",
+        "/v1/phone-numbers/{number_id}/inbound-config/rotate-secret",
+        idempotent=True,
+    ),
+    Operation(
+        "phone_numbers.test_inbound_config",
+        "POST",
+        "/v1/phone-numbers/{number_id}/inbound-config/test",
+        idempotent=True,
+    ),
+    # SIP trunks (outbound)
+    Operation("sip_trunks.list", "GET", "/v1/sip-trunks"),
+    Operation("sip_trunks.create", "POST", "/v1/sip-trunks", idempotent=True),
+    Operation("sip_trunks.get", "GET", "/v1/sip-trunks/{trunk_id}"),
+    Operation("sip_trunks.delete", "DELETE", "/v1/sip-trunks/{trunk_id}"),
+    # Contacts
+    Operation("contacts.list", "GET", "/v1/contacts", paged=True),
+    Operation("contacts.create", "POST", "/v1/contacts", idempotent=True),
+    Operation("contacts.get", "GET", "/v1/contacts/{contact_id}"),
+    Operation("contacts.update", "PATCH", "/v1/contacts/{contact_id}", idempotent=True),
+    Operation("contacts.delete", "DELETE", "/v1/contacts/{contact_id}"),
+    # Messages
+    Operation("messages.list", "GET", "/v1/messages", paged=True),
+    Operation("messages.send", "POST", "/v1/messages", idempotent=True),
+    # A fixed path next to /v1/messages/{message_id}: messages.get refuses an id that is not
+    # a number, so it can never be sent here.
+    Operation("messages.opt_out_status", "GET", "/v1/messages/opt-out-status"),
+    Operation("messages.get", "GET", "/v1/messages/{message_id}"),
+    # Conversations
+    Operation("conversations.list", "GET", "/v1/conversations", paged=True, cursor=None),
+    # The conversation itself is returned; its items are the paged part.
+    Operation(
+        "conversations.get",
+        "GET",
+        "/v1/conversations/{conversation_id}",
+        paged=True,
+        cursor=None,
+    ),
+    Operation(
+        "conversations.mark_read",
+        "POST",
+        "/v1/conversations/{conversation_id}/read",
+        idempotent=True,
+    ),
+    Operation(
+        "conversations.reply",
+        "POST",
+        "/v1/conversations/{conversation_id}/reply",
         idempotent=True,
     ),
     # Knowledge bases

@@ -14,6 +14,8 @@ The transform, on the class definitions only:
   ``async def`` and awaits it;
 - a list method (``self._page``) stays a plain ``def`` and returns an ``AsyncPaginator``,
   which is both awaitable (first page) and async-iterable (every item);
+- an event-stream method (``self._stream``) stays a plain ``def`` and returns an
+  ``AsyncStream``, which is async-iterable (and an async context manager);
 - any other method (``webhooks.verify``) is copied unchanged: it does no I/O.
 """
 
@@ -68,6 +70,7 @@ def transform(sync_source: str) -> str:
     text = re.sub(r"(?<!await )\bself\._request_empty\(", "await self._request_empty(", text)
     text = text.replace("(SyncAPIResource)", "(AsyncAPIResource)")
     text = text.replace("SyncPage[", "AsyncPaginator[")
+    text = text.replace("SyncStream[", "AsyncStream[")
     text = text.replace("client: NexaVoxa)", "client: AsyncNexaVoxa)")
     for cls in classes:
         text = re.sub(rf"\b{cls.name}\b", f"Async{cls.name}", text)

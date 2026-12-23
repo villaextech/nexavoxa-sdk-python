@@ -14,14 +14,22 @@ from .resources import (
     AsyncBillingResource,
     AsyncCallsResource,
     AsyncCampaignsResource,
+    AsyncContactsResource,
+    AsyncConversationsResource,
     AsyncKnowledgeBasesResource,
+    AsyncMessagesResource,
     AsyncPhoneNumbersResource,
+    AsyncSipTrunksResource,
     AsyncWebhooksResource,
     BillingResource,
     CallsResource,
     CampaignsResource,
+    ContactsResource,
+    ConversationsResource,
     KnowledgeBasesResource,
+    MessagesResource,
     PhoneNumbersResource,
+    SipTrunksResource,
     WebhooksResource,
 )
 
@@ -48,7 +56,9 @@ class NexaVoxa(SyncAPIClient):
             5xx. Writes are retried only when the API refused them before acting (429, 503,
             409 ``idempotency_in_progress``) or never received them, or after a timeout
             when their Idempotency-Key lets the API answer the repeat from its record. A
-            5xx on a write is raised, not retried.
+            5xx on a write is raised, not retried, and so is a 409
+            ``idempotency_result_unknown``. An event stream (``calls.events``) reconnects up
+            to this many times in a row without a new event.
         default_headers: Headers to send with every request.
         http_client: Your own ``httpx.Client`` (proxies, transports). Closing this client
             does not close one you passed in.
@@ -60,6 +70,10 @@ class NexaVoxa(SyncAPIClient):
     calls: CallsResource
     campaigns: CampaignsResource
     phone_numbers: PhoneNumbersResource
+    sip_trunks: SipTrunksResource
+    contacts: ContactsResource
+    conversations: ConversationsResource
+    messages: MessagesResource
     knowledge_bases: KnowledgeBasesResource
     webhooks: WebhooksResource
     billing: BillingResource
@@ -88,6 +102,10 @@ class NexaVoxa(SyncAPIClient):
         self.calls = CallsResource(self)
         self.campaigns = CampaignsResource(self)
         self.phone_numbers = PhoneNumbersResource(self)
+        self.sip_trunks = SipTrunksResource(self)
+        self.contacts = ContactsResource(self)
+        self.conversations = ConversationsResource(self)
+        self.messages = MessagesResource(self)
         self.knowledge_bases = KnowledgeBasesResource(self)
         self.webhooks = WebhooksResource(self)
         self.billing = BillingResource(self)
@@ -113,7 +131,8 @@ class AsyncNexaVoxa(AsyncAPIClient):
     """The NexaVoxa API client for asyncio. The same methods as :class:`NexaVoxa`, awaited.
 
     List methods are not awaited to iterate: ``async for call in client.calls.list()``
-    walks every page; ``page = await client.calls.list()`` gets the first.
+    walks every page; ``page = await client.calls.list()`` gets the first. Neither is
+    ``calls.events``: ``async for event in client.calls.events(call_id)``.
 
     Use it as an async context manager, or ``await client.close()``.
     """
@@ -122,6 +141,10 @@ class AsyncNexaVoxa(AsyncAPIClient):
     calls: AsyncCallsResource
     campaigns: AsyncCampaignsResource
     phone_numbers: AsyncPhoneNumbersResource
+    sip_trunks: AsyncSipTrunksResource
+    contacts: AsyncContactsResource
+    conversations: AsyncConversationsResource
+    messages: AsyncMessagesResource
     knowledge_bases: AsyncKnowledgeBasesResource
     webhooks: AsyncWebhooksResource
     billing: AsyncBillingResource
@@ -150,6 +173,10 @@ class AsyncNexaVoxa(AsyncAPIClient):
         self.calls = AsyncCallsResource(self)
         self.campaigns = AsyncCampaignsResource(self)
         self.phone_numbers = AsyncPhoneNumbersResource(self)
+        self.sip_trunks = AsyncSipTrunksResource(self)
+        self.contacts = AsyncContactsResource(self)
+        self.conversations = AsyncConversationsResource(self)
+        self.messages = AsyncMessagesResource(self)
         self.knowledge_bases = AsyncKnowledgeBasesResource(self)
         self.webhooks = AsyncWebhooksResource(self)
         self.billing = AsyncBillingResource(self)

@@ -37,6 +37,70 @@ KB = {"id": "4821_clinic_faq", "object": "knowledge_base", "name": "Clinic FAQ"}
 DOC = {"id": "cleaning_prices", "object": "kb_document", "status": "ready"}
 ENDPOINT = {"id": "whep_1", "object": "webhook_endpoint", "url": "https://example.com/hook"}
 DELIVERY = {"id": "whd_1", "object": "webhook_delivery", "status": "pending"}
+TRUNK = {
+    "id": "ST_a1",
+    "object": "sip_trunk",
+    "name": "Main line",
+    "address": "example.pstn.twilio.com",
+    "numbers": ["+14155550100"],
+    "has_password": True,
+}
+CONTACT = {"id": 318, "object": "contact", "display_name": "Maria Lopez", "tags": ["vip"]}
+MESSAGE = {
+    "id": 8124,
+    "object": "message",
+    "channel": "sms",
+    "from": "+14155550100",
+    "to": "+14155550123",
+    "status": "queued",
+    "error": None,
+}
+CONVERSATION = {
+    "id": 318,
+    "object": "conversation",
+    "contact": {"id": 318, "display_name": "Maria Lopez", "sms_opted_out": False},
+    "unread_count": 1,
+}
+CONVERSATION_ITEMS = {
+    "object": "list",
+    "data": [
+        {"object": "conversation_item", "type": "message", "message": MESSAGE},
+        {"object": "conversation_item", "type": "note", "note": {"id": 8123, "body": "Moved."}},
+    ],
+    "has_more": True,
+    "next_starting_after": "2026-12-02T15:11:30Z~8123",
+}
+
+
+def action(name: str, status: str = "started") -> dict[str, Any]:
+    return {
+        "id": "cmd_1",
+        "object": "call_action",
+        "call_id": "call_1",
+        "action": name,
+        "status": status,
+    }
+
+
+def event(event_id: str | None, name: str, data: dict[str, Any]) -> str:
+    """One server-sent event, as the API frames it."""
+    body = {
+        "id": event_id,
+        "object": "event",
+        "event": name,
+        "call_id": "call_1",
+        "created_at": "2026-12-02T15:00:09+00:00",
+        "data": data,
+    }
+    head = f"id: {event_id}\n" if event_id else ""
+    return f"{head}event: {name}\ndata: {json.dumps(body)}\n\n"
+
+
+EVENTS = (
+    event("1-1", "call.status", {"status": "in_progress"})
+    + ": keep-alive\n\n"
+    + event(None, "call.ended", {"status": "completed", "disconnect_reason": "user"})
+).encode()
 
 
 def listed(*items: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -60,6 +124,7 @@ class Case:
     returns: type | None = None
     multipart: bool = False
     paged: bool = False
+    streamed: bool = False
 
 
 CASES: list[Case] = [
@@ -276,6 +341,62 @@ CASES: list[Case] = [
         response=WEB_CALL,
         returns=m.WebCall,
     ),
+    # -- Calls in progress
+    Case(
+        "calls.events",
+        lambda c: c.calls.events("call_1"),
+        "GET",
+        "/v1/calls/call_1/events",
+        response=EVENTS,
+        returns=m.CallEvent,
+        streamed=True,
+    ),
+    Case(
+        "calls.end",
+        lambda c: c.calls.end("call_1"),
+        "POST",
+        "/v1/calls/call_1/end",
+        response=action("end"),
+        returns=m.CallAction,
+    ),
+    Case(
+        "calls.mute",
+        lambda c: c.calls.mute("call_1", target="caller"),
+        "POST",
+        "/v1/calls/call_1/mute",
+        body={"target": "caller"},
+        response={**action("mute", "done"), "caller_muted": True},
+        returns=m.CallAction,
+    ),
+    Case(
+        "calls.unmute",
+        lambda c: c.calls.unmute("call_1"),
+        "POST",
+        "/v1/calls/call_1/unmute",
+        body={},
+        response={**action("unmute", "done"), "agent_muted": False},
+        returns=m.CallAction,
+    ),
+    Case(
+        "calls.say",
+        lambda c: c.calls.say("call_1", text="One moment, please.", interrupt=True),
+        "POST",
+        "/v1/calls/call_1/say",
+        body={"text": "One moment, please.", "interrupt": True},
+        response=action("say"),
+        returns=m.CallAction,
+    ),
+    Case(
+        "calls.transfer",
+        lambda c: c.calls.transfer(
+            "call_1", to="sip:sales@example.com", message="Putting you through."
+        ),
+        "POST",
+        "/v1/calls/call_1/transfer",
+        body={"to": "sip:sales@example.com", "message": "Putting you through."},
+        response=action("transfer"),
+        returns=m.CallAction,
+    ),
     # -- Campaigns
     Case(
         "campaigns.create",
@@ -425,6 +546,242 @@ CASES: list[Case] = [
         "/v1/phone-numbers/ST_1/enable-replies",
         response={"number": "+14155550100", "repliesOn": True, "changed": True},
         returns=m.EnableRepliesResult,
+    ),
+    Case(
+        "phone_numbers.get",
+        lambda c: c.phone_numbers.get("+14155550100"),
+        "GET",
+        "/v1/phone-numbers/%2B14155550100",
+        response={**NUMBER, "inbound_config_url": None},
+        returns=m.PhoneNumber,
+    ),
+    Case(
+        "phone_numbers.update",
+        lambda c: c.phone_numbers.update(
+            "ST_1", name="Main line", inbound_config_url="https://example.com/inbound"
+        ),
+        "PATCH",
+        "/v1/phone-numbers/ST_1",
+        body={"name": "Main line", "inbound_config_url": "https://example.com/inbound"},
+        response={**NUMBER, "inbound_config_secret": "whsec_x"},
+        returns=m.PhoneNumber,
+    ),
+    Case(
+        "phone_numbers.delete",
+        lambda c: c.phone_numbers.delete("ST_1"),
+        "DELETE",
+        "/v1/phone-numbers/ST_1",
+        status=204,
+    ),
+    Case(
+        "phone_numbers.unassign",
+        lambda c: c.phone_numbers.unassign("ST_1"),
+        "POST",
+        "/v1/phone-numbers/ST_1/unassign",
+        response={**NUMBER, "agent_id": None},
+        returns=m.PhoneNumber,
+    ),
+    Case(
+        "phone_numbers.rotate_inbound_config_secret",
+        lambda c: c.phone_numbers.rotate_inbound_config_secret("ST_1"),
+        "POST",
+        "/v1/phone-numbers/ST_1/inbound-config/rotate-secret",
+        response={**NUMBER, "inbound_config_secret": "whsec_y"},
+        returns=m.PhoneNumber,
+    ),
+    Case(
+        "phone_numbers.test_inbound_config",
+        lambda c: c.phone_numbers.test_inbound_config("ST_1", from_=None),
+        "POST",
+        "/v1/phone-numbers/ST_1/inbound-config/test",
+        body={"from": None},
+        response={
+            "object": "inbound_config_test",
+            "ok": True,
+            "agent_id": 57,
+            "request": {"id": "icr_1", "event": "inbound_config.requested", "data": {}},
+        },
+        returns=m.InboundConfigTestResult,
+    ),
+    # -- SIP trunks
+    Case(
+        "sip_trunks.list",
+        lambda c: c.sip_trunks.list(),
+        "GET",
+        "/v1/sip-trunks",
+        response=listed(TRUNK, has_more=False, next_starting_after=None),
+        returns=m.SipTrunkList,
+    ),
+    Case(
+        "sip_trunks.create",
+        lambda c: c.sip_trunks.create(
+            name="Main line",
+            address="example.pstn.twilio.com",
+            phone_number="+14155550100",
+            auth_username="nexavoxa",
+            auth_password="s3cret",
+        ),
+        "POST",
+        "/v1/sip-trunks",
+        body={
+            "name": "Main line",
+            "address": "example.pstn.twilio.com",
+            "phone_number": "+14155550100",
+            "auth_username": "nexavoxa",
+            "auth_password": "s3cret",
+        },
+        status=201,
+        response=TRUNK,
+        returns=m.SipTrunk,
+    ),
+    Case(
+        "sip_trunks.get",
+        lambda c: c.sip_trunks.get("ST_a1"),
+        "GET",
+        "/v1/sip-trunks/ST_a1",
+        response=TRUNK,
+        returns=m.SipTrunk,
+    ),
+    Case(
+        "sip_trunks.delete",
+        lambda c: c.sip_trunks.delete("ST_a1"),
+        "DELETE",
+        "/v1/sip-trunks/ST_a1",
+        status=204,
+    ),
+    # -- Contacts
+    Case(
+        "contacts.list",
+        lambda c: c.contacts.list(search="maria", status="active", include_visitors=True, limit=10),
+        "GET",
+        "/v1/contacts",
+        query={"search": "maria", "status": "active", "include_visitors": "true", "limit": "10"},
+        response=paged(CONTACT),
+        returns=m.Contact,
+        paged=True,
+    ),
+    Case(
+        "contacts.create",
+        lambda c: c.contacts.create(phone="+14155550123", name="Maria Lopez", tags=("vip",)),
+        "POST",
+        "/v1/contacts",
+        body={"phone": "+14155550123", "name": "Maria Lopez", "tags": ["vip"]},
+        status=201,
+        response={**CONTACT, "created": True},
+        returns=m.Contact,
+    ),
+    Case(
+        "contacts.get",
+        lambda c: c.contacts.get(318),
+        "GET",
+        "/v1/contacts/318",
+        response={**CONTACT, "notes": "Prefers afternoons."},
+        returns=m.Contact,
+    ),
+    Case(
+        "contacts.update",
+        lambda c: c.contacts.update(318, email=None, tags=[], status="customer"),
+        "PATCH",
+        "/v1/contacts/318",
+        body={"email": None, "tags": [], "status": "customer"},
+        response=CONTACT,
+        returns=m.Contact,
+    ),
+    Case(
+        "contacts.delete",
+        lambda c: c.contacts.delete(318),
+        "DELETE",
+        "/v1/contacts/318",
+        status=204,
+    ),
+    # -- Messages
+    Case(
+        "messages.list",
+        lambda c: c.messages.list(
+            number="+14155550123",
+            direction="inbound",
+            created_after=datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc),
+            starting_after=8125,
+        ),
+        "GET",
+        "/v1/messages",
+        query={
+            "number": "+14155550123",
+            "direction": "inbound",
+            "created_after": "2026-12-01T09:00:00+00:00",
+            "starting_after": "8125",
+        },
+        response=paged(MESSAGE),
+        returns=m.Message,
+        paged=True,
+    ),
+    Case(
+        "messages.send",
+        lambda c: c.messages.send(to="+14155550123", body="See you Tuesday at 3pm."),
+        "POST",
+        "/v1/messages",
+        body={"to": "+14155550123", "body": "See you Tuesday at 3pm."},
+        status=201,
+        response=MESSAGE,
+        returns=m.Message,
+    ),
+    Case(
+        "messages.opt_out_status",
+        lambda c: c.messages.opt_out_status("+14155550123"),
+        "GET",
+        "/v1/messages/opt-out-status",
+        query={"number": "+14155550123"},
+        response={"object": "opt_out_status", "number": "+14155550123", "opted_out": False},
+        returns=m.OptOutStatus,
+    ),
+    Case(
+        "messages.get",
+        lambda c: c.messages.get(8124),
+        "GET",
+        "/v1/messages/8124",
+        response={**MESSAGE, "status": "delivered"},
+        returns=m.Message,
+    ),
+    # -- Conversations
+    Case(
+        "conversations.list",
+        lambda c: c.conversations.list(limit=20),
+        "GET",
+        "/v1/conversations",
+        query={"limit": "20"},
+        response=paged({**CONVERSATION, "last_item": {"type": "message", "preview": "C"}}),
+        returns=m.Conversation,
+        paged=True,
+    ),
+    Case(
+        "conversations.get",
+        lambda c: c.conversations.get(318, limit=2, starting_after="2026-12-02T15:14:20Z~318"),
+        "GET",
+        "/v1/conversations/318",
+        query={"limit": "2", "starting_after": "2026-12-02T15:14:20Z~318"},
+        response={**CONVERSATION, "default_channel": "sms", "items": CONVERSATION_ITEMS},
+        returns=m.Conversation,
+    ),
+    Case(
+        "conversations.mark_read",
+        lambda c: c.conversations.mark_read(
+            318, up_to=datetime(2026, 12, 2, 15, 14, 20, tzinfo=timezone.utc)
+        ),
+        "POST",
+        "/v1/conversations/318/read",
+        body={"up_to": "2026-12-02T15:14:20+00:00"},
+        response={"id": 318, "object": "conversation", "unread_count": 0},
+        returns=m.Conversation,
+    ),
+    Case(
+        "conversations.reply",
+        lambda c: c.conversations.reply(318, body="Great, see you then.", channel="sms"),
+        "POST",
+        "/v1/conversations/318/reply",
+        body={"body": "Great, see you then.", "channel": "sms"},
+        status=201,
+        response={**MESSAGE, "source": "inbox"},
+        returns=m.Message,
     ),
     # -- Knowledge bases
     Case(
@@ -628,6 +985,12 @@ def test_every_operation_has_a_case() -> None:
 def _mock(router: respx.MockRouter, case: Case) -> respx.Route:
     if case.status == 204:
         response = httpx.Response(204, headers={"X-Request-Id": "req_test"})
+    elif case.streamed:
+        response = httpx.Response(
+            200,
+            content=case.response,
+            headers={"Content-Type": "text/event-stream", "X-Request-Id": "req_test"},
+        )
     else:
         response = httpx.Response(
             case.status, json=case.response, headers={"X-Request-Id": "req_test"}
@@ -655,6 +1018,9 @@ def _check_request(request: httpx.Request, case: Case) -> None:
         assert uuid.UUID(key).version == 4
     else:
         assert "idempotency-key" not in headers
+    if op.stream:
+        assert headers["accept"] == "text/event-stream"
+        assert "last-event-id" not in headers
 
     if case.multipart:
         assert headers["content-type"].startswith("multipart/form-data; boundary=")
@@ -673,6 +1039,11 @@ def _check_result(result: Any, case: Case, *, is_async: bool) -> None:
         assert result is None
         return
     assert case.returns is not None
+    if case.streamed:  # the events, read to the end
+        assert all(isinstance(item, case.returns) for item in result)
+        assert [(e.id, e.event) for e in result] == [("1-1", "call.status"), (None, "call.ended")]
+        assert result[0].data == {"status": "in_progress"}
+        return
     if case.paged:
         assert isinstance(result, AsyncPage if is_async else SyncPage)
         assert result.has_more is False
@@ -690,6 +1061,8 @@ def _check_result(result: Any, case: Case, *, is_async: bool) -> None:
 def test_sync_method(case: Case, client: NexaVoxa, mock_api: respx.MockRouter) -> None:
     route = _mock(mock_api, case)
     result = case.call(client)
+    if case.streamed:
+        result = list(result)
     assert route.call_count == 1
     _check_request(route.calls.last.request, case)
     _check_result(result, case, is_async=False)
@@ -701,8 +1074,12 @@ async def test_async_method(
 ) -> None:
     route = _mock(mock_api, case)
     result = case.call(async_client)
-    assert inspect.isawaitable(result)
-    result = await result
+    if case.streamed:
+        assert route.call_count == 0  # nothing is sent until the stream is iterated
+        result = [item async for item in result]
+    else:
+        assert inspect.isawaitable(result)
+        result = await result
     assert route.call_count == 1
     _check_request(route.calls.last.request, case)
     _check_result(result, case, is_async=True)
@@ -777,6 +1154,11 @@ def test_list_objects_iterate_their_items(client: NexaVoxa, mock_api: respx.Mock
         lambda c: c.agents.get(".."),  # type: ignore[arg-type]
         lambda c: c.webhooks.retry_delivery("whep_1", "."),
         lambda c: c.phone_numbers.assign("..", agent_id=1),
+        lambda c: c.phone_numbers.delete(".."),
+        lambda c: c.sip_trunks.get(""),
+        lambda c: c.calls.say(" ", text="hi"),
+        lambda c: c.calls.events(".."),
+        lambda c: c.conversations.reply("..", body="hi"),  # type: ignore[arg-type]
     ],
 )
 def test_empty_and_dot_ids_are_refused_before_any_request(
@@ -852,3 +1234,123 @@ def test_each_call_gets_a_new_idempotency_key(client: NexaVoxa, mock_api: respx.
     client.calls.create(agent_id=42, to="+14155550100")
     first, second = (c.request.headers["idempotency-key"] for c in route.calls)
     assert first != second
+
+
+# -- the new resources: rules the cases above don't show ------------------------------
+
+
+@pytest.mark.parametrize(
+    "message_id",
+    ["opt-out-status", "8124/read", "", " 8124", "1e3", "\uff11\uff12", True, 81.0, None],
+)
+def test_messages_get_takes_only_a_number(
+    message_id: Any, client: NexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    # GET /v1/messages/opt-out-status is another operation: an id must never reach it.
+    route = mock_api.route().mock(return_value=httpx.Response(200, json=MESSAGE))
+    with pytest.raises(ValueError, match="message_id must be"):
+        client.messages.get(message_id)
+    assert route.call_count == 0
+
+
+def test_messages_get_takes_the_number_as_a_string_too(
+    client: NexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    route = mock_api.get("/v1/messages/8124").mock(return_value=httpx.Response(200, json=MESSAGE))
+    assert client.messages.get("8124").id == 8124  # type: ignore[arg-type]
+    assert route.call_count == 1
+
+
+async def test_async_messages_get_refuses_a_path(
+    async_client: AsyncNexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    route = mock_api.route().mock(return_value=httpx.Response(200, json=MESSAGE))
+    with pytest.raises(ValueError, match="message_id must be"):
+        await async_client.messages.get("opt-out-status")  # type: ignore[arg-type]
+    assert route.call_count == 0
+
+
+def test_opt_out_status_goes_to_its_own_path(client: NexaVoxa, mock_api: respx.MockRouter) -> None:
+    by_id = mock_api.get(path__regex=r"^/v1/messages/\d+$").mock(
+        return_value=httpx.Response(200, json=MESSAGE)
+    )
+    status = mock_api.get("/v1/messages/opt-out-status").mock(
+        return_value=httpx.Response(200, json={"object": "opt_out_status", "opted_out": True})
+    )
+    assert client.messages.opt_out_status("+14155550123").opted_out is True
+    assert by_id.call_count == 0
+    request = status.calls.last.request
+    assert request.url.raw_path == b"/v1/messages/opt-out-status?number=%2B14155550123"
+
+
+@pytest.mark.parametrize(
+    ("call", "body"),
+    [
+        (lambda c: c.contacts.update(318), {}),
+        (lambda c: c.contacts.update(318, notes=None), {"notes": None}),
+        (lambda c: c.contacts.update(318, name="Maria"), {"name": "Maria"}),
+        (lambda c: c.phone_numbers.update("ST_1"), {}),
+        (
+            lambda c: c.phone_numbers.update("ST_1", inbound_config_url=None),
+            {"inbound_config_url": None},
+        ),
+        (lambda c: c.phone_numbers.update("ST_1", name="Front"), {"name": "Front"}),
+    ],
+)
+def test_updates_send_only_the_fields_given(
+    call: Callable[[NexaVoxa], Any],
+    body: dict[str, Any],
+    client: NexaVoxa,
+    mock_api: respx.MockRouter,
+) -> None:
+    # Left out is not sent; None is sent as null, which clears the field.
+    route = mock_api.patch(path__regex=r"^/v1/").mock(
+        side_effect=lambda request: httpx.Response(
+            200, json=NUMBER if "phone-numbers" in request.url.path else CONTACT
+        )
+    )
+    call(client)
+    assert json.loads(route.calls.last.request.content) == body
+
+
+def test_contact_create_says_whether_it_was_new(
+    client: NexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    # An existing contact comes back as it is, with a 200 and created: false.
+    mock_api.post("/v1/contacts").mock(
+        return_value=httpx.Response(200, json={**CONTACT, "created": False})
+    )
+    contact = client.contacts.create(email="maria@example.com")
+    assert contact.created is False
+    assert contact.id == 318
+
+
+def test_conversation_items_are_typed_and_say_where_the_next_page_starts(
+    client: NexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    mock_api.get("/v1/conversations/318").mock(
+        return_value=httpx.Response(200, json={**CONVERSATION, "items": CONVERSATION_ITEMS})
+    )
+    conversation = client.conversations.get(318)
+    assert conversation.items is not None
+    first, second = conversation.items
+    assert first.message is not None
+    assert first.message.from_ == "+14155550100"
+    assert first.message.to_dict()["from"] == "+14155550100"
+    assert second.note is not None
+    assert second.note.body == "Moved."
+    assert conversation.items.has_more is True
+    assert conversation.items.next_starting_after == "2026-12-02T15:11:30Z~8123"
+
+
+def test_live_call_commands_take_your_own_key(client: NexaVoxa, mock_api: respx.MockRouter) -> None:
+    # Sending a command again with the same key is how to repeat one after a 504.
+    route = mock_api.post("/v1/calls/call_1/say").mock(
+        return_value=httpx.Response(200, json=action("say"))
+    )
+    client.calls.say("call_1", text="Hello", idempotency_key="say-hello-1")
+    client.calls.say("call_1", text="Hello", idempotency_key="say-hello-1")
+    assert [c.request.headers["idempotency-key"] for c in route.calls] == [
+        "say-hello-1",
+        "say-hello-1",
+    ]

@@ -51,6 +51,7 @@ def test_both_clients_have_the_same_methods_and_arguments() -> None:
         for p in a.parameters:
             assert a.parameters[p].default == b.parameters[p].default, (name, p)
             assert a.parameters[p].kind == b.parameters[p].kind, (name, p)
-        is_list = "SyncPage" in str(a.return_annotation)
+        # Lists and event streams are not awaited to iterate; verify does no I/O.
+        lazy = any(kind in str(a.return_annotation) for kind in ("SyncPage", "SyncStream"))
         local = name.endswith(".verify")
-        assert inspect.iscoroutinefunction(async_[name]) == (not is_list and not local), name
+        assert inspect.iscoroutinefunction(async_[name]) == (not lazy and not local), name

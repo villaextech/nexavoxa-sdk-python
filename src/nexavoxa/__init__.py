@@ -31,6 +31,7 @@ from .errors import (
     WebhookVerificationError,
 )
 from .pagination import AsyncPage, AsyncPaginator, SyncPage
+from .streaming import AsyncStream, SyncStream
 
 __all__ = [
     "DEFAULT_BASE_URL",
@@ -44,6 +45,7 @@ __all__ = [
     "AsyncNexaVoxa",
     "AsyncPage",
     "AsyncPaginator",
+    "AsyncStream",
     "AuthenticationError",
     "BadRequestError",
     "ConflictError",
@@ -58,6 +60,7 @@ __all__ = [
     "RateLimitError",
     "RequestOptions",
     "SyncPage",
+    "SyncStream",
     "UnprocessableEntityError",
     "WebhookVerificationError",
     "__version__",
