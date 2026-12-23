@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING, Any
 
 from .._base_client import AsyncAPIResource, SyncAPIResource
 from .._types import NOT_GIVEN, NotGiven, RequestOptions
-from ..models import Call, CallErasure, CallRecording, WebCall
+from ..models import Call, CallAction, CallErasure, CallEvent, CallRecording, WebCall
 from ..pagination import AsyncPaginator, SyncPage
+from ..streaming import AsyncStream, SyncStream
 
 if TYPE_CHECKING:
     from ..params import CallOverridesParam
@@ -16,7 +17,15 @@ __all__ = ["AsyncCallsResource", "CallsResource"]
 
 
 class CallsResource(SyncAPIResource):
-    """Phone calls and browser calls: place them, read them, erase what was said."""
+    """Phone calls and browser calls: place them, follow and steer them live, read them,
+    erase what was said.
+
+    The commands to a live call (:meth:`end`, :meth:`mute`, :meth:`unmute`, :meth:`say`,
+    :meth:`transfer`) answer 409 ``call_not_live`` once the call has ended or before its agent
+    is on the line. A 504 ``agent_timeout`` means the agent did not confirm within five seconds
+    and may still do it: send the command again with the same ``idempotency_key`` (pass your
+    own), and the agent does it once.
+    """
 
     def create(
         self,
@@ -213,12 +222,164 @@ class CallsResource(SyncAPIResource):
             request_options=request_options,
         )
 
+    def events(
+        self,
+        call_id: str,
+        *,
+        last_event_id: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> SyncStream[CallEvent]:
+        """Follow a call as it happens: status, transcript, agent state, tools, commands.
+
+        Iterate the stream for each :class:`~nexavoxa.models.CallEvent`. It starts with
+        everything since the call began, carries on live and ends after ``call.ended``; the
+        transcript, cost and outcome are then on :meth:`get`. If the connection closes or
+        drops first, the stream reconnects with ``Last-Event-ID`` (up to ``max_retries``
+        times in a row without a new event). ``last_event_id``: carry on after this event
+        (a stream's ``last_event_id``) instead of starting from the beginning.
+
+        A call that is over, with nothing left to send, is a 409 ``call_not_live``. The
+        timeout applies between events; the API sends a keep-alive every 15 seconds.
+        """
+        return self._stream(
+            "calls.events",
+            CallEvent,
+            path_params={"call_id": call_id},
+            last_event_id=last_event_id,
+            request_options=request_options,
+        )
+
+    def end(
+        self,
+        call_id: str,
+        *,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Hang up a live call at once, even mid-sentence. It also stops a call still ringing.
+
+        To say goodbye first, use :meth:`say` with ``end_after=True``. Ending a call that is
+        already hanging up succeeds.
+        """
+        return self._request(
+            "calls.end",
+            CallAction,
+            path_params={"call_id": call_id},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    def mute(
+        self,
+        call_id: str,
+        *,
+        target: str | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Mute the agent (``target="agent"``, the default) or the caller (``"caller"``).
+
+        A muted agent keeps listening, so the transcript goes on, but says nothing until it
+        is unmuted. A muted caller is not heard by the agent, and what they say meanwhile is
+        not in the transcript. While either side is muted the call is not ended for silence;
+        the agent's maximum call length still applies, and the call is still billed.
+        """
+        return self._request(
+            "calls.mute",
+            CallAction,
+            path_params={"call_id": call_id},
+            body={"target": target},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    def unmute(
+        self,
+        call_id: str,
+        *,
+        target: str | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Undo :meth:`mute` for the same ``target`` (``agent``, the default, or ``caller``).
+
+        The agent does not answer what was said in the meantime: it speaks again from the
+        caller's next turn, or when you use :meth:`say`.
+        """
+        return self._request(
+            "calls.unmute",
+            CallAction,
+            path_params={"call_id": call_id},
+            body={"target": target},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    def say(
+        self,
+        call_id: str,
+        *,
+        text: str,
+        interrupt: bool | NotGiven = NOT_GIVEN,
+        end_after: bool | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Have the agent say ``text`` (up to 1,000 characters) on a live call.
+
+        It waits its turn unless ``interrupt=True``; ``end_after=True`` hangs up once it has
+        been said. The conversation goes on from there, and the words stay in the transcript.
+        It answers once the line is queued, not once it has been said. While the agent is
+        muted it is a 409 ``agent_muted``.
+        """
+        return self._request(
+            "calls.say",
+            CallAction,
+            path_params={"call_id": call_id},
+            body={"text": text, "interrupt": interrupt, "end_after": end_after},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    def transfer(
+        self,
+        call_id: str,
+        *,
+        to: str,
+        message: str | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Pass the caller to ``to``: a number in E.164 or a SIP address (``sip:sales@...``).
+
+        ``message`` is what the agent says first; without it the caller is passed on without
+        a word. It answers once the transfer has started: how it went is a ``call.transfer``
+        event on :meth:`events`, and after a transfer that failed the agent is still on the
+        call. Phone calls only: a browser call is a 409 ``cannot_transfer``.
+        """
+        return self._request(
+            "calls.transfer",
+            CallAction,
+            path_params={"call_id": call_id},
+            body={"to": to, "message": message},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
 
 # ---- async: generated by scripts/gen_async.py from the classes above; do not edit ----
 
 
 class AsyncCallsResource(AsyncAPIResource):
-    """Phone calls and browser calls: place them, read them, erase what was said."""
+    """Phone calls and browser calls: place them, follow and steer them live, read them,
+    erase what was said.
+
+    The commands to a live call (:meth:`end`, :meth:`mute`, :meth:`unmute`, :meth:`say`,
+    :meth:`transfer`) answer 409 ``call_not_live`` once the call has ended or before its agent
+    is on the line. A 504 ``agent_timeout`` means the agent did not confirm within five seconds
+    and may still do it: send the command again with the same ``idempotency_key`` (pass your
+    own), and the agent does it once.
+    """
 
     async def create(
         self,
@@ -414,5 +575,149 @@ class AsyncCallsResource(AsyncAPIResource):
                 "metadata": metadata,
             },
             headers={"Origin": origin} if origin else None,
+            request_options=request_options,
+        )
+
+    def events(
+        self,
+        call_id: str,
+        *,
+        last_event_id: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncStream[CallEvent]:
+        """Follow a call as it happens: status, transcript, agent state, tools, commands.
+
+        Iterate the stream for each :class:`~nexavoxa.models.CallEvent`. It starts with
+        everything since the call began, carries on live and ends after ``call.ended``; the
+        transcript, cost and outcome are then on :meth:`get`. If the connection closes or
+        drops first, the stream reconnects with ``Last-Event-ID`` (up to ``max_retries``
+        times in a row without a new event). ``last_event_id``: carry on after this event
+        (a stream's ``last_event_id``) instead of starting from the beginning.
+
+        A call that is over, with nothing left to send, is a 409 ``call_not_live``. The
+        timeout applies between events; the API sends a keep-alive every 15 seconds.
+        """
+        return self._stream(
+            "calls.events",
+            CallEvent,
+            path_params={"call_id": call_id},
+            last_event_id=last_event_id,
+            request_options=request_options,
+        )
+
+    async def end(
+        self,
+        call_id: str,
+        *,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Hang up a live call at once, even mid-sentence. It also stops a call still ringing.
+
+        To say goodbye first, use :meth:`say` with ``end_after=True``. Ending a call that is
+        already hanging up succeeds.
+        """
+        return await self._request(
+            "calls.end",
+            CallAction,
+            path_params={"call_id": call_id},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def mute(
+        self,
+        call_id: str,
+        *,
+        target: str | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Mute the agent (``target="agent"``, the default) or the caller (``"caller"``).
+
+        A muted agent keeps listening, so the transcript goes on, but says nothing until it
+        is unmuted. A muted caller is not heard by the agent, and what they say meanwhile is
+        not in the transcript. While either side is muted the call is not ended for silence;
+        the agent's maximum call length still applies, and the call is still billed.
+        """
+        return await self._request(
+            "calls.mute",
+            CallAction,
+            path_params={"call_id": call_id},
+            body={"target": target},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def unmute(
+        self,
+        call_id: str,
+        *,
+        target: str | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Undo :meth:`mute` for the same ``target`` (``agent``, the default, or ``caller``).
+
+        The agent does not answer what was said in the meantime: it speaks again from the
+        caller's next turn, or when you use :meth:`say`.
+        """
+        return await self._request(
+            "calls.unmute",
+            CallAction,
+            path_params={"call_id": call_id},
+            body={"target": target},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def say(
+        self,
+        call_id: str,
+        *,
+        text: str,
+        interrupt: bool | NotGiven = NOT_GIVEN,
+        end_after: bool | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Have the agent say ``text`` (up to 1,000 characters) on a live call.
+
+        It waits its turn unless ``interrupt=True``; ``end_after=True`` hangs up once it has
+        been said. The conversation goes on from there, and the words stay in the transcript.
+        It answers once the line is queued, not once it has been said. While the agent is
+        muted it is a 409 ``agent_muted``.
+        """
+        return await self._request(
+            "calls.say",
+            CallAction,
+            path_params={"call_id": call_id},
+            body={"text": text, "interrupt": interrupt, "end_after": end_after},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def transfer(
+        self,
+        call_id: str,
+        *,
+        to: str,
+        message: str | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> CallAction:
+        """Pass the caller to ``to``: a number in E.164 or a SIP address (``sip:sales@...``).
+
+        ``message`` is what the agent says first; without it the caller is passed on without
+        a word. It answers once the transfer has started: how it went is a ``call.transfer``
+        event on :meth:`events`, and after a transfer that failed the agent is still on the
+        call. Phone calls only: a browser call is a 409 ``cannot_transfer``.
+        """
+        return await self._request(
+            "calls.transfer",
+            CallAction,
+            path_params={"call_id": call_id},
+            body={"to": to, "message": message},
+            idempotency_key=idempotency_key,
             request_options=request_options,
         )

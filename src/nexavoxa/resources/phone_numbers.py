@@ -7,6 +7,7 @@ from .._types import NOT_GIVEN, NotGiven, RequestOptions
 from ..models import (
     AvailablePhoneNumberList,
     EnableRepliesResult,
+    InboundConfigTestResult,
     PhoneNumber,
     PhoneNumberList,
     PurchasedPhoneNumber,
@@ -17,7 +18,10 @@ __all__ = ["AsyncPhoneNumbersResource", "PhoneNumbersResource"]
 
 
 class PhoneNumbersResource(SyncAPIResource):
-    """Inbound numbers: find and buy them, register your own, route each to an agent."""
+    """Inbound numbers: find and buy them, register your own, route each to an agent.
+
+    A ``number_id`` is the number's trunk id (``ST_...``) or the number itself in E.164.
+    """
 
     def list(self, *, request_options: RequestOptions | None = None) -> PhoneNumberList:
         """Your inbound phone numbers and the agent each routes to."""
@@ -143,12 +147,126 @@ class PhoneNumbersResource(SyncAPIResource):
             request_options=request_options,
         )
 
+    def get(self, number_id: str, *, request_options: RequestOptions | None = None) -> PhoneNumber:
+        """One of your inbound numbers, with its inbound config webhook and its last failure."""
+        return self._request(
+            "phone_numbers.get",
+            PhoneNumber,
+            path_params={"number_id": number_id},
+            request_options=request_options,
+        )
+
+    def update(
+        self,
+        number_id: str,
+        *,
+        name: str | NotGiven = NOT_GIVEN,
+        inbound_config_url: str | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> PhoneNumber:
+        """Rename a number, or set its inbound config webhook. Only the fields you pass change.
+
+        ``name``: up to 64 characters, not blank. With ``inbound_config_url`` (a public
+        ``https://`` address) each inbound call first asks your server which agent answers
+        and with what variables; your server has 3 seconds, and if it fails the number's own
+        agent answers as usual. The first time, the result carries ``inbound_config_secret``,
+        shown only once. ``inbound_config_url=None`` turns the webhook off and forgets the
+        secret. The number still has to be routed to an agent (:meth:`assign`).
+        """
+        return self._request(
+            "phone_numbers.update",
+            PhoneNumber,
+            path_params={"number_id": number_id},
+            body={"name": name, "inbound_config_url": inbound_config_url},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    def delete(self, number_id: str, *, request_options: RequestOptions | None = None) -> None:
+        """Remove a number from NexaVoxa: its route, its trunk and its settings.
+
+        Calls to it are no longer answered. **It does not cancel the number with your
+        carrier**: a number on your Twilio account, one bought with :meth:`purchase` included,
+        stays yours and Twilio bills you for it until you release it there. To use it here
+        again, :meth:`register` it. This is real with a sandbox key too.
+        """
+        self._request_empty(
+            "phone_numbers.delete",
+            path_params={"number_id": number_id},
+            request_options=request_options,
+        )
+
+    def unassign(
+        self,
+        number_id: str,
+        *,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> PhoneNumber:
+        """Stop routing a number to its agent: inbound calls to it are no longer answered.
+
+        The number stays yours, with its name and settings; :meth:`assign` routes it again.
+        Fine on a number that is not routed.
+        """
+        return self._request(
+            "phone_numbers.unassign",
+            PhoneNumber,
+            path_params={"number_id": number_id},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    def rotate_inbound_config_secret(
+        self,
+        number_id: str,
+        *,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> PhoneNumber:
+        """Make a new inbound config signing secret, returned once in
+        ``inbound_config_secret``. The old one stops working at once."""
+        return self._request(
+            "phone_numbers.rotate_inbound_config_secret",
+            PhoneNumber,
+            path_params={"number_id": number_id},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    def test_inbound_config(
+        self,
+        number_id: str,
+        *,
+        from_: str | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> InboundConfigTestResult:
+        """Send your inbound config webhook a signed sample call and see what would happen.
+
+        ``from_`` (the API's ``from``) is the caller's number in the sample, in E.164: left
+        out, an example number; ``None``, a caller who hides their number. No call is placed
+        and nothing is charged, but the request to your server is real, with a sandbox key
+        too.
+        """
+        return self._request(
+            "phone_numbers.test_inbound_config",
+            InboundConfigTestResult,
+            path_params={"number_id": number_id},
+            body={"from": from_},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
 
 # ---- async: generated by scripts/gen_async.py from the classes above; do not edit ----
 
 
 class AsyncPhoneNumbersResource(AsyncAPIResource):
-    """Inbound numbers: find and buy them, register your own, route each to an agent."""
+    """Inbound numbers: find and buy them, register your own, route each to an agent.
+
+    A ``number_id`` is the number's trunk id (``ST_...``) or the number itself in E.164.
+    """
 
     async def list(self, *, request_options: RequestOptions | None = None) -> PhoneNumberList:
         """Your inbound phone numbers and the agent each routes to."""
@@ -272,6 +390,121 @@ class AsyncPhoneNumbersResource(AsyncAPIResource):
             "phone_numbers.enable_replies",
             EnableRepliesResult,
             path_params={"number_id": number_id},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def get(
+        self, number_id: str, *, request_options: RequestOptions | None = None
+    ) -> PhoneNumber:
+        """One of your inbound numbers, with its inbound config webhook and its last failure."""
+        return await self._request(
+            "phone_numbers.get",
+            PhoneNumber,
+            path_params={"number_id": number_id},
+            request_options=request_options,
+        )
+
+    async def update(
+        self,
+        number_id: str,
+        *,
+        name: str | NotGiven = NOT_GIVEN,
+        inbound_config_url: str | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> PhoneNumber:
+        """Rename a number, or set its inbound config webhook. Only the fields you pass change.
+
+        ``name``: up to 64 characters, not blank. With ``inbound_config_url`` (a public
+        ``https://`` address) each inbound call first asks your server which agent answers
+        and with what variables; your server has 3 seconds, and if it fails the number's own
+        agent answers as usual. The first time, the result carries ``inbound_config_secret``,
+        shown only once. ``inbound_config_url=None`` turns the webhook off and forgets the
+        secret. The number still has to be routed to an agent (:meth:`assign`).
+        """
+        return await self._request(
+            "phone_numbers.update",
+            PhoneNumber,
+            path_params={"number_id": number_id},
+            body={"name": name, "inbound_config_url": inbound_config_url},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def delete(
+        self, number_id: str, *, request_options: RequestOptions | None = None
+    ) -> None:
+        """Remove a number from NexaVoxa: its route, its trunk and its settings.
+
+        Calls to it are no longer answered. **It does not cancel the number with your
+        carrier**: a number on your Twilio account, one bought with :meth:`purchase` included,
+        stays yours and Twilio bills you for it until you release it there. To use it here
+        again, :meth:`register` it. This is real with a sandbox key too.
+        """
+        await self._request_empty(
+            "phone_numbers.delete",
+            path_params={"number_id": number_id},
+            request_options=request_options,
+        )
+
+    async def unassign(
+        self,
+        number_id: str,
+        *,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> PhoneNumber:
+        """Stop routing a number to its agent: inbound calls to it are no longer answered.
+
+        The number stays yours, with its name and settings; :meth:`assign` routes it again.
+        Fine on a number that is not routed.
+        """
+        return await self._request(
+            "phone_numbers.unassign",
+            PhoneNumber,
+            path_params={"number_id": number_id},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def rotate_inbound_config_secret(
+        self,
+        number_id: str,
+        *,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> PhoneNumber:
+        """Make a new inbound config signing secret, returned once in
+        ``inbound_config_secret``. The old one stops working at once."""
+        return await self._request(
+            "phone_numbers.rotate_inbound_config_secret",
+            PhoneNumber,
+            path_params={"number_id": number_id},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def test_inbound_config(
+        self,
+        number_id: str,
+        *,
+        from_: str | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> InboundConfigTestResult:
+        """Send your inbound config webhook a signed sample call and see what would happen.
+
+        ``from_`` (the API's ``from``) is the caller's number in the sample, in E.164: left
+        out, an example number; ``None``, a caller who hides their number. No call is placed
+        and nothing is charged, but the request to your server is real, with a sandbox key
+        too.
+        """
+        return await self._request(
+            "phone_numbers.test_inbound_config",
+            InboundConfigTestResult,
+            path_params={"number_id": number_id},
+            body={"from": from_},
             idempotency_key=idempotency_key,
             request_options=request_options,
         )

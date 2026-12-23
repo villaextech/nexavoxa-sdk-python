@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from .._base_client import AsyncAPIResource, SyncAPIResource
+from .._types import NOT_GIVEN, NotGiven, RequestOptions
+from ..models import Conversation, Message
+from ..pagination import AsyncPaginator, SyncPage
+
+__all__ = ["AsyncConversationsResource", "ConversationsResource"]
+
+
+class ConversationsResource(SyncAPIResource):
+    """Everything between you and each contact, in one thread: calls, missed calls, texts,
+    website chat, Facebook and Instagram messages, and your team's notes.
+
+    A conversation's ``id`` is its contact's id.
+    """
+
+    def list(
+        self,
+        *,
+        limit: int | NotGiven = NOT_GIVEN,
+        starting_after: str | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> SyncPage[Conversation]:
+        """List your conversations, newest activity first: one per contact with any call,
+        text, chat or missed call.
+
+        ``last_item`` is the newest thing in each. ``unread_count`` counts what they sent or
+        rang about since it was last marked read, here or in the dashboard. The cursor is a
+        place in the list, not a conversation's id: the next page starts at the list's
+        ``next_starting_after``, which a ``starting_after`` of your own must be.
+        """
+        return self._page(
+            "conversations.list",
+            Conversation,
+            query={"limit": limit, "starting_after": starting_after},
+            request_options=request_options,
+        )
+
+    def get(
+        self,
+        conversation_id: int,
+        *,
+        limit: int | NotGiven = NOT_GIVEN,
+        starting_after: str | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> Conversation:
+        """Get a conversation and a page of what is in it: ``items``, newest first.
+
+        Each item has a ``type`` and is filled in under that name: ``message``, ``call``,
+        ``missed_call`` or ``note`` (your team's own, never sent). ``limit``: items per page,
+        1 to 100. While ``items.has_more``, pass ``starting_after=items.next_starting_after``
+        for older ones. ``reply_channels`` says where you can answer, and why not.
+
+        A call shows its content only to people who may open it in the Call Log: for anyone
+        else ``content_visible`` is false. Reading does not mark anything read: see
+        :meth:`mark_read`.
+        """
+        return self._request(
+            "conversations.get",
+            Conversation,
+            path_params={"conversation_id": conversation_id},
+            query={"limit": limit, "starting_after": starting_after},
+            request_options=request_options,
+        )
+
+    def mark_read(
+        self,
+        conversation_id: int,
+        *,
+        up_to: str | datetime | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> Conversation:
+        """Mark a conversation read, for everyone who shares it (the dashboard included).
+
+        ``up_to``: up to this time (ISO 8601, no offset means UTC, or a datetime), such as
+        the conversation's ``read_up_to``, so that something that arrived since you read it
+        stays unread. Left out: now. The mark never moves back. The result's ``unread_count``
+        is what is still unread.
+        """
+        return self._request(
+            "conversations.mark_read",
+            Conversation,
+            path_params={"conversation_id": conversation_id},
+            body={"up_to": up_to},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    def reply(
+        self,
+        conversation_id: int,
+        *,
+        body: str,
+        channel: str | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> Message:
+        """Reply in a conversation, on the channel they last wrote on or the one you name.
+
+        ``body``: 1 to 1,600 characters (Instagram takes 1,000 bytes). ``channel``: ``sms``,
+        ``widget`` (your website chat), ``facebook`` or ``instagram``; left out, the
+        conversation's ``default_channel``. Returns the message and marks the conversation
+        read up to it. A text follows the rules of ``messages.send``; a channel that can't be
+        used now is a 409. A reply on your website chat holds the AI back for a while.
+
+        An ``Idempotency-Key`` is always sent, so a retry can't send it twice. A sandbox key
+        gets a simulated message: nothing is sent, stored or marked read.
+        """
+        return self._request(
+            "conversations.reply",
+            Message,
+            path_params={"conversation_id": conversation_id},
+            body={"body": body, "channel": channel},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+
+# ---- async: generated by scripts/gen_async.py from the classes above; do not edit ----
+
+
+class AsyncConversationsResource(AsyncAPIResource):
+    """Everything between you and each contact, in one thread: calls, missed calls, texts,
+    website chat, Facebook and Instagram messages, and your team's notes.
+
+    A conversation's ``id`` is its contact's id.
+    """
+
+    def list(
+        self,
+        *,
+        limit: int | NotGiven = NOT_GIVEN,
+        starting_after: str | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncPaginator[Conversation]:
+        """List your conversations, newest activity first: one per contact with any call,
+        text, chat or missed call.
+
+        ``last_item`` is the newest thing in each. ``unread_count`` counts what they sent or
+        rang about since it was last marked read, here or in the dashboard. The cursor is a
+        place in the list, not a conversation's id: the next page starts at the list's
+        ``next_starting_after``, which a ``starting_after`` of your own must be.
+        """
+        return self._page(
+            "conversations.list",
+            Conversation,
+            query={"limit": limit, "starting_after": starting_after},
+            request_options=request_options,
+        )
+
+    async def get(
+        self,
+        conversation_id: int,
+        *,
+        limit: int | NotGiven = NOT_GIVEN,
+        starting_after: str | NotGiven = NOT_GIVEN,
+        request_options: RequestOptions | None = None,
+    ) -> Conversation:
+        """Get a conversation and a page of what is in it: ``items``, newest first.
+
+        Each item has a ``type`` and is filled in under that name: ``message``, ``call``,
+        ``missed_call`` or ``note`` (your team's own, never sent). ``limit``: items per page,
+        1 to 100. While ``items.has_more``, pass ``starting_after=items.next_starting_after``
+        for older ones. ``reply_channels`` says where you can answer, and why not.
+
+        A call shows its content only to people who may open it in the Call Log: for anyone
+        else ``content_visible`` is false. Reading does not mark anything read: see
+        :meth:`mark_read`.
+        """
+        return await self._request(
+            "conversations.get",
+            Conversation,
+            path_params={"conversation_id": conversation_id},
+            query={"limit": limit, "starting_after": starting_after},
+            request_options=request_options,
+        )
+
+    async def mark_read(
+        self,
+        conversation_id: int,
+        *,
+        up_to: str | datetime | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> Conversation:
+        """Mark a conversation read, for everyone who shares it (the dashboard included).
+
+        ``up_to``: up to this time (ISO 8601, no offset means UTC, or a datetime), such as
+        the conversation's ``read_up_to``, so that something that arrived since you read it
+        stays unread. Left out: now. The mark never moves back. The result's ``unread_count``
+        is what is still unread.
+        """
+        return await self._request(
+            "conversations.mark_read",
+            Conversation,
+            path_params={"conversation_id": conversation_id},
+            body={"up_to": up_to},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )
+
+    async def reply(
+        self,
+        conversation_id: int,
+        *,
+        body: str,
+        channel: str | NotGiven | None = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> Message:
+        """Reply in a conversation, on the channel they last wrote on or the one you name.
+
+        ``body``: 1 to 1,600 characters (Instagram takes 1,000 bytes). ``channel``: ``sms``,
+        ``widget`` (your website chat), ``facebook`` or ``instagram``; left out, the
+        conversation's ``default_channel``. Returns the message and marks the conversation
+        read up to it. A text follows the rules of ``messages.send``; a channel that can't be
+        used now is a 409. A reply on your website chat holds the AI back for a while.
+
+        An ``Idempotency-Key`` is always sent, so a retry can't send it twice. A sandbox key
+        gets a simulated message: nothing is sent, stored or marked read.
+        """
+        return await self._request(
+            "conversations.reply",
+            Message,
+            path_params={"conversation_id": conversation_id},
+            body={"body": body, "channel": channel},
+            idempotency_key=idempotency_key,
+            request_options=request_options,
+        )

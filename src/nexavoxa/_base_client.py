@@ -27,6 +27,7 @@ from ._constants import (
     DEFAULT_BASE_URL,
     DEFAULT_MAX_RETRIES,
     IDEMPOTENCY_HEADER,
+    LAST_EVENT_ID_HEADER,
     MAX_IDEMPOTENT_BODY_BYTES,
     REQUEST_ID_HEADER,
     SANDBOX_KEY_PREFIX,
@@ -51,6 +52,7 @@ from .errors import (
 )
 from .models import NexaVoxaModel
 from .pagination import AsyncPage, AsyncPaginator, SyncPage
+from .streaming import AsyncStream, SyncStream
 
 if TYPE_CHECKING:
     from ._client import AsyncNexaVoxa, NexaVoxa
@@ -406,6 +408,18 @@ class BaseClient:
             raise APIResponseValidationError(msg, response=response, body=response.text) from e
 
     @staticmethod
+    def _check_event_stream(response: httpx.Response) -> httpx.Response:
+        content_type = response.headers.get("content-type", "")
+        if not content_type.startswith("text/event-stream"):
+            response.read()
+            msg = (
+                f"The API answered {response.status_code} with {content_type!r}, not an "
+                "event stream (text/event-stream)."
+            )
+            raise APIResponseValidationError(msg, response=response, body=response.text)
+        return response
+
+    @staticmethod
     def _make_status_error(response: httpx.Response) -> APIError:
         parsed: Any
         try:
@@ -514,7 +528,8 @@ class BaseClient:
 class SyncAPIClient(BaseClient):
     _http: httpx.Client
 
-    def _send(self, prepared: PreparedRequest) -> httpx.Response:
+    def _send(self, prepared: PreparedRequest, *, stream: bool = False) -> httpx.Response:
+        """Send with retries. ``stream``: return before the body is read (event streams)."""
         max_retries = self._max_retries(prepared)
         retries_done = 0
         while True:
@@ -526,7 +541,9 @@ class SyncAPIClient(BaseClient):
                 timeout=self._timeout(prepared),
             )
             try:
-                response = self._http.send(request)
+                response = self._http.send(request, stream=stream)
+                if stream and not response.is_success:
+                    response.read()
             except httpx.HTTPError as exc:
                 if retries_done < max_retries and self._retry_on_exception(prepared, exc):
                     self._sleep(self._delay(retries_done, None))
@@ -550,7 +567,8 @@ class AsyncAPIClient(BaseClient):
         super().__init__(**kwargs)
         self._async_sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep
 
-    async def _send(self, prepared: PreparedRequest) -> httpx.Response:
+    async def _send(self, prepared: PreparedRequest, *, stream: bool = False) -> httpx.Response:
+        """Send with retries. ``stream``: return before the body is read (event streams)."""
         max_retries = self._max_retries(prepared)
         retries_done = 0
         while True:
@@ -562,7 +580,9 @@ class AsyncAPIClient(BaseClient):
                 timeout=self._timeout(prepared),
             )
             try:
-                response = await self._http.send(request)
+                response = await self._http.send(request, stream=stream)
+                if stream and not response.is_success:
+                    await response.aread()
             except httpx.HTTPError as exc:
                 if retries_done < max_retries and self._retry_on_exception(prepared, exc):
                     await self._async_sleep(self._delay(retries_done, None))
@@ -630,6 +650,39 @@ class SyncAPIResource:
 
         return fetch((query or {}).get("starting_after"))
 
+    def _stream(
+        self,
+        op_name: str,
+        item: type[M],
+        *,
+        path_params: Mapping[str, Any] | None = None,
+        last_event_id: str | NotGiven | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> SyncStream[M]:
+        client = self._client
+
+        def connect(after: str | None) -> httpx.Response:
+            prepared = client._prepare(  # pyright: ignore[reportPrivateUsage]
+                op_name,
+                path_params=path_params,
+                headers=_stream_headers(after),
+                request_options=request_options,
+            )
+            response = client._send(prepared, stream=True)  # pyright: ignore[reportPrivateUsage]
+            return client._check_event_stream(response)  # pyright: ignore[reportPrivateUsage]
+
+        def pause(reconnects_done: int) -> None:
+            client._sleep(client._delay(reconnects_done, None))  # pyright: ignore[reportPrivateUsage]
+
+        return SyncStream(
+            item=item,
+            connect=connect,
+            pause=pause,
+            last_event_id=_first_event_id(last_event_id),
+            max_reconnects=_max_reconnects(client, request_options),
+            wrap_error=client._connection_error,  # pyright: ignore[reportPrivateUsage]
+        )
+
 
 class AsyncAPIResource:
     """Base of the async client's resources."""
@@ -684,3 +737,64 @@ class AsyncAPIResource:
 
         first = (query or {}).get("starting_after")
         return AsyncPaginator(lambda: fetch(first))
+
+    def _stream(
+        self,
+        op_name: str,
+        item: type[M],
+        *,
+        path_params: Mapping[str, Any] | None = None,
+        last_event_id: str | NotGiven | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> AsyncStream[M]:
+        client = self._client
+        # Checked now, not on the first await, so a bad id fails where it was passed.
+        _path(operation(op_name), path_params or {})
+
+        async def connect(after: str | None) -> httpx.Response:
+            prepared = client._prepare(  # pyright: ignore[reportPrivateUsage]
+                op_name,
+                path_params=path_params,
+                headers=_stream_headers(after),
+                request_options=request_options,
+            )
+            response = await client._send(prepared, stream=True)  # pyright: ignore[reportPrivateUsage]
+            return client._check_event_stream(response)  # pyright: ignore[reportPrivateUsage]
+
+        async def pause(reconnects_done: int) -> None:
+            await client._async_sleep(client._delay(reconnects_done, None))  # pyright: ignore[reportPrivateUsage]
+
+        return AsyncStream(
+            item=item,
+            connect=connect,
+            pause=pause,
+            last_event_id=_first_event_id(last_event_id),
+            max_reconnects=_max_reconnects(client, request_options),
+            wrap_error=client._connection_error,  # pyright: ignore[reportPrivateUsage]
+        )
+
+
+def _stream_headers(last_event_id: str | None) -> dict[str, str]:
+    headers = {"Accept": "text/event-stream"}
+    if last_event_id is not None:
+        headers[LAST_EVENT_ID_HEADER] = last_event_id
+    return headers
+
+
+def _first_event_id(value: object) -> str | None:
+    """The caller's ``last_event_id``, refused before sending when it can't be a header."""
+    if value is None or isinstance(value, NotGiven):
+        return None
+    if not isinstance(value, str):
+        msg = f"last_event_id must be a str, not {type(value).__name__}."
+        raise TypeError(msg)
+    if not value.strip() or not all(" " <= ch <= "~" for ch in value):
+        msg = "last_event_id must be the id of an event the stream sent (printable ASCII)."
+        raise ValueError(msg)
+    return value
+
+
+def _max_reconnects(client: BaseClient, request_options: RequestOptions | None) -> int:
+    """How many times in a row a stream may reconnect without a new event."""
+    options: RequestOptions = request_options or {}
+    return options.get("max_retries", client.max_retries)

@@ -190,3 +190,77 @@ async def test_async_iter_pages(async_client: AsyncNexaVoxa, mock_api: respx.Moc
 async def test_async_list_checks_ids_at_once(async_client: AsyncNexaVoxa) -> None:
     with pytest.raises(ValueError, match="must not be empty"):
         async_client.knowledge_bases.documents.list("")
+
+
+# -- next_starting_after: the API says where the next page starts --------------------
+
+
+def cursored(items: list[dict[str, Any]], next_starting_after: str | int | None) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "object": "list",
+            "data": items,
+            "has_more": next_starting_after is not None,
+            "next_starting_after": next_starting_after,
+        },
+    )
+
+
+def test_next_starting_after_wins_over_the_last_id(
+    client: NexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    route = mock_api.get("/v1/calls").mock(
+        side_effect=[cursored([call(1), call(2)], "cur_after_2"), cursored([call(3)], None)]
+    )
+    first = client.calls.list(limit=2)
+    assert first.next_cursor == "cur_after_2"
+    assert [c.id for c in first] == ["call_1", "call_2", "call_3"]
+    assert queries(route)[1] == {"limit": "2", "starting_after": "cur_after_2"}
+
+
+def test_contacts_and_messages_page_by_their_number(
+    client: NexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    contacts = mock_api.get("/v1/contacts").mock(
+        side_effect=[cursored([{"id": 320}, {"id": 318}], 318), cursored([{"id": 301}], None)]
+    )
+    messages = mock_api.get("/v1/messages").mock(
+        side_effect=[cursored([{"id": 8125}], 8125), cursored([{"id": 8124}], None)]
+    )
+    assert [c.id for c in client.contacts.list(limit=2, search="maria")] == [320, 318, 301]
+    assert queries(contacts)[1] == {"limit": "2", "search": "maria", "starting_after": "318"}
+    assert [m.id for m in client.messages.list(number="+14155550123")] == [8125, 8124]
+    assert queries(messages)[1] == {"number": "+14155550123", "starting_after": "8125"}
+
+
+def test_conversations_page_by_the_opaque_cursor(
+    client: NexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    route = mock_api.get("/v1/conversations").mock(
+        side_effect=[
+            cursored([{"id": 318}, {"id": 296}], "2026-12-02T15:14:20Z~296"),
+            cursored([{"id": 12}], None),
+        ]
+    )
+    assert [c.id for c in client.conversations.list(limit=2)] == [318, 296, 12]
+    assert queries(route)[1] == {"limit": "2", "starting_after": "2026-12-02T15:14:20Z~296"}
+
+
+def test_conversations_never_page_by_an_id(client: NexaVoxa, mock_api: respx.MockRouter) -> None:
+    # A conversation's id is not a cursor: without next_starting_after there is no next page.
+    route = mock_api.get("/v1/conversations").mock(return_value=page([{"id": 318}], True))
+    first = client.conversations.list()
+    assert first.next_cursor is None
+    assert [c.id for c in first] == [318]
+    assert route.call_count == 1
+
+
+async def test_async_conversations_page_by_the_opaque_cursor(
+    async_client: AsyncNexaVoxa, mock_api: respx.MockRouter
+) -> None:
+    route = mock_api.get("/v1/conversations").mock(
+        side_effect=[cursored([{"id": 318}], "c~318"), cursored([{"id": 12}], None)]
+    )
+    assert [c.id async for c in async_client.conversations.list()] == [318, 12]
+    assert queries(route)[1] == {"starting_after": "c~318"}
