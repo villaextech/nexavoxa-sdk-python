@@ -1,12 +1,14 @@
 # NexaVoxa Python library
 
 The official Python library for the [NexaVoxa](https://nexavoxa.com) API: voice agents that make
-and answer phone calls, browser calls, call campaigns, phone numbers, knowledge bases, webhooks
-and billing. It covers every operation of the public REST API, with a sync and an async client
-(`NexaVoxa`, `AsyncNexaVoxa`) that have the same methods:
+and answer phone calls, browser calls, live call control, call campaigns, phone numbers and SIP
+trunks, contacts, text messages, conversations, knowledge bases, webhooks and billing. It covers
+every operation of the public REST API, with a sync and an async client (`NexaVoxa`,
+`AsyncNexaVoxa`) that have the same methods:
 
 - typed requests and responses (Pydantic v2 models; the package ships `py.typed`);
 - lists that page themselves;
+- a live call's events as a stream that picks up where it left off after a dropped connection;
 - automatic retries with backoff, honouring `Retry-After`;
 - an `Idempotency-Key` on every write, reused on each retry. A write is retried only when the
   API refused it or never received it, or when a timed-out request can be replayed safely by its
@@ -31,9 +33,10 @@ TypeScript, Bun, Deno and edge runtimes there is
 - [Sandbox keys](#sandbox-keys)
 - [Configuration](#configuration)
 - [Async client](#async-client)
-- [Resources](#resources): [agents](#agents), [calls](#calls), [campaigns](#campaigns),
-  [phone numbers](#phone-numbers), [knowledge bases](#knowledge-bases),
-  [webhooks](#webhooks), [billing](#billing)
+- [Resources](#resources): [agents](#agents), [calls](#calls), [live calls](#live-calls),
+  [campaigns](#campaigns), [phone numbers](#phone-numbers), [SIP trunks](#sip-trunks),
+  [contacts](#contacts), [messages](#messages), [conversations](#conversations),
+  [knowledge bases](#knowledge-bases), [webhooks](#webhooks), [billing](#billing)
 - [Paging](#paging)
 - [Errors](#errors)
 - [Retries](#retries)
@@ -126,6 +129,11 @@ client = NexaVoxa(
 
 Every request sends `Authorization: Bearer <key>` and `User-Agent: nexavoxa-python/<version>`.
 
+The API answers with your API key's version: the one that was current when the key was made. To
+choose the version yourself, send the `X-NexaVoxa-Version` header, for example
+`default_headers={"X-NexaVoxa-Version": "2026-09-01"}` (see the API's
+[versions](https://nexavoxa.com/help/integrations/platforms/versions)).
+
 The base URL must start with `https://`. Plain `http://` is accepted only for `localhost`,
 `127.0.0.1` and `[::1]`, for an API running on your own machine: anywhere else it would send your
 key unencrypted.
@@ -179,7 +187,8 @@ asyncio.run(main())
 ## Resources
 
 Each group of operations in the API reference is one attribute of the client:
-`agents`, `calls`, `campaigns`, `phone_numbers`, `knowledge_bases`, `webhooks` and `billing`.
+`agents`, `calls`, `campaigns`, `phone_numbers`, `sip_trunks`, `contacts`, `messages`,
+`conversations`, `knowledge_bases`, `webhooks` and `billing`.
 
 Arguments you leave out are not sent. Passing `None` sends JSON `null`, which on an update
 clears the field. For example, `knowledge_base_id=None` detaches the knowledge base.
@@ -280,6 +289,53 @@ web = client.calls.create_browser(
 )
 ```
 
+### Live calls
+
+While a call is on, `calls.events` follows it and five commands steer it: `say`, `mute`,
+`unmute`, `transfer` and `end`. Each command returns a `CallAction`; its result also comes as a
+`command.result` event.
+
+```python
+call = client.calls.create(agent_id=42, to="+14155550100")
+
+with client.calls.events(call.id) as events:  # everything since the call began, then live
+    for event in events:
+        data = event.data or {}
+        if event.event == "transcript" and data.get("final"):
+            print(f"{data['role']}: {data['text']}")
+            if data["role"] == "user" and "human" in (data["text"] or "").lower():
+                client.calls.say(call.id, text="Of course, one moment.", interrupt=True)
+                client.calls.transfer(call.id, to="+14155550199")
+        elif event.event == "call.transfer" and data.get("status") == "failed":
+            client.calls.say(call.id, text="Sorry, nobody is free. Goodbye.", end_after=True)
+# The stream ends after call.ended. The transcript, cost and outcome are then on calls.get.
+
+client.calls.mute(call.id, target="caller")  # or "agent", the default
+client.calls.unmute(call.id, target="caller")
+client.calls.end(call.id)  # hang up at once
+```
+
+The other events are `call.status`, `agent.state`, `tool.started`, `tool.finished`,
+`mute.changed` and `call.ended`, always the last. The API can add new kinds: skip the ones you
+don't know.
+
+If the connection closes or drops before `call.ended` (the API closes a stream after an hour),
+the stream connects again with `Last-Event-ID` and carries on after the last event it gave you,
+so nothing is skipped or repeated. It tries up to `max_retries` times in a row without a new
+event, then raises `APIConnectionError`. To carry on later, call `calls.events` again with
+`last_event_id=events.last_event_id`. The client's timeout applies between events (the API sends
+a keep-alive every 15 seconds).
+
+With the sync client, `calls.events` connects at once, so a call that is not yours raises
+`NotFoundError` right there, and one that is over with nothing left to send raises `ConflictError`
+with the code `call_not_live`. The async client's stream connects when you start
+`async for` (or `async with`) over it.
+
+A command to a call that has ended, or whose agent is not on the line yet, raises `ConflictError`
+with the code `call_not_live`. A `504` with the code `agent_timeout` means the agent did not
+confirm within five seconds and may still do it: send the same command again with the same
+`idempotency_key` (pass your own), and the agent does it once.
+
 ### Campaigns
 
 A campaign calls a list of contacts with one agent.
@@ -327,11 +383,137 @@ number = client.phone_numbers.register(phone_number="+14155550100", name="Main l
 
 # Route inbound calls to another agent. Pass the trunk id or the E.164 number.
 client.phone_numbers.assign("+14155550100", agent_id=43)
+number = client.phone_numbers.get("+14155550100")
+client.phone_numbers.update("+14155550100", name="Front desk")
 
 # Text replies: check whether texts to these numbers reach your inbox, and turn that on.
 status = client.phone_numbers.reply_status(["+14155550100", "+14155550101"])
 client.phone_numbers.enable_replies("+14155550100")
+
+client.phone_numbers.unassign("+14155550100")  # stop answering it, keep the number here
+client.phone_numbers.delete("+14155550100")  # remove it from NexaVoxa (not from your carrier)
 ```
+
+An inbound config webhook lets your server choose, for each inbound call, which agent answers
+and with what variables. Your server has 3 seconds; if it fails, the number's own agent answers.
+
+```python
+number = client.phone_numbers.update(
+    "+14155550100", inbound_config_url="https://www.example.com/nexavoxa/inbound"
+)
+secret = number.inbound_config_secret  # shown only the first time: store it
+
+test = client.phone_numbers.test_inbound_config("+14155550100", from_="+14155550123")
+print(test.ok, test.agent_id, test.error, test.duration_ms)
+
+number = client.phone_numbers.rotate_inbound_config_secret("+14155550100")  # a new secret
+client.phone_numbers.update("+14155550100", inbound_config_url=None)  # webhook off
+```
+
+The requests to your server are signed like webhook deliveries, so `verify_webhook` checks them
+(see [Verifying webhooks](#verifying-webhooks)).
+
+### SIP trunks
+
+Outbound trunks are the lines your agents call out on. Pass a trunk's `id` as `from_trunk_id` to
+`calls.create` or `campaigns.create`; without one, calls go out on the first trunk listed.
+
+```python
+trunk = client.sip_trunks.create(
+    name="Main line",
+    address="example.pstn.twilio.com",  # your provider's SIP host, no sip: in front
+    phone_number="+14155550100",  # the number calls come from
+    auth_username="nexavoxa",
+    auth_password="...",  # never returned
+)
+
+for t in client.sip_trunks.list():
+    print(t.id, t.name, t.numbers, t.has_password)
+
+client.calls.create(agent_id=42, to="+14155550123", from_trunk_id=trunk.id)
+client.sip_trunks.delete(trunk.id)  # 409 conflict while a campaign calls from it
+```
+
+Nothing is dialled to check a trunk: a wrong address or password shows up as a failed call.
+
+### Contacts
+
+Everyone who called, texted or wrote to you, and everyone you added.
+
+```python
+contact = client.contacts.create(phone="+14155550123", name="Maria Lopez", tags=["vip"])
+print(contact.id, contact.created)  # created is False when you already had them
+
+for c in client.contacts.list(search="maria", status="active"):  # new, active, customer, lost
+    print(c.id, c.display_name, c.phone, c.last_seen_at)
+
+contact = client.contacts.get(contact.id)  # with their notes
+client.contacts.update(contact.id, notes="Prefers afternoons.", email=None)  # None clears it
+client.contacts.delete(contact.id)  # with their messages and notes; calls stay
+```
+
+`contacts.create` matches on the phone number first, then the email address: when you already
+have the contact, nothing is written and you get it back as it is. A contact's phone number
+can't be changed.
+
+### Messages
+
+Text messages (SMS), sent from the Twilio number you connected.
+
+```python
+import nexavoxa
+
+try:
+    message = client.messages.send(to="+14155550123", body="See you Tuesday at 3pm.")
+except nexavoxa.ConflictError as e:
+    if e.code != "recipient_opted_out":  # they replied STOP
+        raise
+else:
+    print(message.id, message.status)  # queued, then sent and delivered (or failed)
+    message = client.messages.get(message.id)
+    if message.error:
+        print(message.error.code, message.error.message)
+
+print(client.messages.opt_out_status("+14155550123").opted_out)
+
+for m in client.messages.list(number="+14155550123", direction="inbound"):
+    print(m.created_at, m.from_, m.body)
+```
+
+Twilio charges you for each text. A retry can't text someone twice: the key makes the API answer
+it from its record. If you get a 5xx or a `409 idempotency_result_unknown`, look for the text
+(`messages.list(number=...)`) before you send it again (see [Retries](#retries)). `from` is a
+Python keyword, so a message's sender is `message.from_`. Texts you receive are listed once
+replies are on for the number (`phone_numbers.enable_replies`).
+
+### Conversations
+
+One thread per contact with everything between you: calls, missed calls, texts, website chat,
+Facebook and Instagram messages, and your team's notes. A conversation's `id` is its contact's id.
+
+```python
+for conv in client.conversations.list():  # newest activity first
+    print(conv.id, conv.contact.display_name if conv.contact else None, conv.unread_count)
+
+conv = client.conversations.get(318, limit=20)  # the newest 20 items
+items = conv.items
+if items is not None:
+    for item in items:
+        if item.type == "message" and item.message:
+            print(item.message.direction, item.message.body)
+        elif item.type == "call" and item.call:
+            print("call", item.call.id, item.call.duration_secs)
+    if items.next_starting_after:  # the 20 before those
+        older = client.conversations.get(318, limit=20, starting_after=items.next_starting_after)
+
+client.conversations.reply(318, body="Great, see you then.")  # on their last channel
+client.conversations.reply(318, body="Thanks!", channel="sms")  # sms, widget, facebook, instagram
+client.conversations.mark_read(318)
+```
+
+`reply_channels` on a conversation says where you can answer, and why not. Reading a
+conversation does not mark it read; `mark_read(up_to=...)` takes a time, such as the
+conversation's `read_up_to`, so that what arrived since stays unread.
 
 ### Knowledge bases
 
@@ -427,8 +609,14 @@ for page in client.calls.list(limit=100).iter_pages():
 ```
 
 The page size is `limit` (1 to 100). Pass `starting_after` to start after a known item. The
-library takes the next page's cursor from the last item on the page. For campaign results that
-is the row's `to`.
+library takes the next page's cursor from the list's `next_starting_after`, which `page.next_cursor`
+shows. When the API leaves that out, it takes the last item's id (for campaign results, the row's
+`to`).
+
+The conversations list is ordered by activity, so its cursor is a place in the list, not a
+conversation's id: a `starting_after` of your own must be a `next_starting_after` the API gave
+you. The items inside one conversation page with `conversations.get(id, starting_after=...)`:
+see [Conversations](#conversations).
 
 Don't delete items while you loop over the list they come from: the next page starts after the
 last item of the page before, and once that item is gone the API refuses the cursor. Collect the
@@ -450,6 +638,7 @@ Some lists are short and come back whole, without paging:
 - `agents.web_keys.list()`
 - `phone_numbers.list()`
 - `phone_numbers.search_available()`
+- `sip_trunks.list()`
 - `webhooks.list()`
 - `webhooks.list_event_types()`
 
@@ -517,6 +706,10 @@ An `APIError` carries these fields:
 - `request_id`: quote it to support.
 - `body`, `response` and `headers`: the raw answer.
 
+A `ConflictError` says what clashed in its `code`: for example `call_not_live` (a live-call
+command or event stream for a call that is over), `recipient_opted_out` (a text to someone who
+replied STOP), `in_use`, or `idempotency_result_unknown` (see [Retries](#retries)).
+
 When the error answer is not the API's JSON (an HTML page from a proxy, for example), `message`
 is `HTTP <status>` followed by at most 200 characters of the page's text, and `body` holds the
 whole page.
@@ -538,9 +731,30 @@ are retried only:
 - after a timeout or a dropped connection, when the API can answer the repeat from its record
   under the key. That needs a body of at most 1 MiB (see [Limits](#limits)).
 
-A 500, 502 or 504 on a write is raised, not retried: the write may have been carried out, and
-the API does not keep an error answer under the key, so a retry would run the write again. Check
-what happened (for a call, `calls.list(to=...)`) before you send it again yourself.
+A 500, 502 or 504 on a write is raised, not retried: the write may have been carried out before
+it failed.
+
+A 409 with the code `idempotency_result_unknown` is never retried either. The API answers it when
+the first try under the same key failed after it may have taken effect (a 500 or 502, or no
+answer at all), and it gives the same answer for that key for 24 hours. You can get it from the
+library's own replay after a timeout. It is a `ConflictError`, so you can tell it apart:
+
+```python
+try:
+    client.messages.send(to="+14155550123", body="Your table is ready.")
+except nexavoxa.ConflictError as e:
+    if e.code != "idempotency_result_unknown":
+        raise
+    ...  # it may have been sent: look before you send it again
+```
+
+**After a 500, a 502 or a 409 `idempotency_result_unknown`, check whether the action happened**:
+`calls.list(to=...)` for a call, `messages.list(number=...)` for a text, `phone_numbers.list()`
+for a number, and so on. **If it did not happen, send it again with a new idempotency key**: the
+old key only gets the same 409.
+
+The commands to a live call are the exception: after a `504 agent_timeout`, send the command
+again with the **same** key (see [Live calls](#live-calls)).
 
 `calls.create_browser` cannot carry a key. It is retried only on 429 or when the request never
 reached the API.
@@ -563,9 +777,13 @@ a new UUID4 for each method call and sends that same key, and the same body byte
 of it. When the API has already carried out a request with that key and body, it answers with
 the stored result instead of doing it again.
 
-The API stores the result of a write that succeeded or failed with a 4xx, but not a 5xx, 401,
-402, 403 or 429: after those, the same key runs the write again. That is why the library never
-retries a 5xx on a write. The API also gives a body over 1 MiB no idempotency at all.
+The API stores the result of a write that succeeded or failed with a 4xx, and answers a repeat
+with it (with `Idempotent-Replayed: true`). It keeps no result after a 401, 402, 403 or 429, or a
+503 sent before anything was done: the same key then runs the write again, which is why the
+library retries a 429 and a 503 with the same key. After a 500, a 502 or no answer, the API
+cannot tell whether the write took effect, so the same key gets a 409 `idempotency_result_unknown`
+for 24 hours and nothing runs (see [Retries](#retries)). The API gives a body over 1 MiB no
+idempotency at all.
 
 To make a request safe to repeat across processes or restarts (in a job queue, for example),
 pass your own key. The API keeps keys for 24 hours per API key. A key must be printable ASCII
@@ -580,8 +798,9 @@ call = client.calls.create(
 )
 ```
 
-Reusing a key with a different body raises `UnprocessableEntityError` with the code
-`idempotency_key_reused`.
+Reusing a key with a different body (or a different `X-NexaVoxa-Version`) raises
+`UnprocessableEntityError` with the code `idempotency_key_reused`. Use a new key for each new
+action, and for a write you send again after checking that it did not happen.
 
 ## Limits
 
@@ -759,6 +978,12 @@ Every operation in the API reference has one method, on both clients. The except
 | `PATCH /v1/calls/{call_id}/outcome` | `calls.set_outcome` |
 | `POST /v1/calls/web` | `calls.create_web` |
 | `POST /v1/calls/web/browser` | `calls.create_browser` |
+| `GET /v1/calls/{call_id}/events` | `calls.events` |
+| `POST /v1/calls/{call_id}/end` | `calls.end` |
+| `POST /v1/calls/{call_id}/mute` | `calls.mute` |
+| `POST /v1/calls/{call_id}/unmute` | `calls.unmute` |
+| `POST /v1/calls/{call_id}/say` | `calls.say` |
+| `POST /v1/calls/{call_id}/transfer` | `calls.transfer` |
 | `POST /v1/campaigns` | `campaigns.create` |
 | `GET /v1/campaigns` | `campaigns.list` |
 | `GET /v1/campaigns/{campaign_id}` | `campaigns.get` |
@@ -775,6 +1000,29 @@ Every operation in the API reference has one method, on both clients. The except
 | `POST /v1/phone-numbers/{number_id}/assign` | `phone_numbers.assign` |
 | `GET /v1/phone-numbers/replies` | `phone_numbers.reply_status` |
 | `POST /v1/phone-numbers/{number_id}/enable-replies` | `phone_numbers.enable_replies` |
+| `GET /v1/phone-numbers/{number_id}` | `phone_numbers.get` |
+| `PATCH /v1/phone-numbers/{number_id}` | `phone_numbers.update` |
+| `DELETE /v1/phone-numbers/{number_id}` | `phone_numbers.delete` |
+| `POST /v1/phone-numbers/{number_id}/unassign` | `phone_numbers.unassign` |
+| `POST /v1/phone-numbers/{number_id}/inbound-config/rotate-secret` | `phone_numbers.rotate_inbound_config_secret` |
+| `POST /v1/phone-numbers/{number_id}/inbound-config/test` | `phone_numbers.test_inbound_config` |
+| `GET /v1/sip-trunks` | `sip_trunks.list` |
+| `POST /v1/sip-trunks` | `sip_trunks.create` |
+| `GET /v1/sip-trunks/{trunk_id}` | `sip_trunks.get` |
+| `DELETE /v1/sip-trunks/{trunk_id}` | `sip_trunks.delete` |
+| `GET /v1/contacts` | `contacts.list` |
+| `POST /v1/contacts` | `contacts.create` |
+| `GET /v1/contacts/{contact_id}` | `contacts.get` |
+| `PATCH /v1/contacts/{contact_id}` | `contacts.update` |
+| `DELETE /v1/contacts/{contact_id}` | `contacts.delete` |
+| `GET /v1/messages` | `messages.list` |
+| `POST /v1/messages` | `messages.send` |
+| `GET /v1/messages/opt-out-status` | `messages.opt_out_status` |
+| `GET /v1/messages/{message_id}` | `messages.get` |
+| `GET /v1/conversations` | `conversations.list` |
+| `GET /v1/conversations/{conversation_id}` | `conversations.get` |
+| `POST /v1/conversations/{conversation_id}/read` | `conversations.mark_read` |
+| `POST /v1/conversations/{conversation_id}/reply` | `conversations.reply` |
 | `POST /v1/knowledge-bases` | `knowledge_bases.create` |
 | `GET /v1/knowledge-bases` | `knowledge_bases.list` |
 | `GET /v1/knowledge-bases/{kb_id}` | `knowledge_bases.get` |
@@ -801,9 +1049,9 @@ Every operation in the API reference has one method, on both clients. The except
 
 ## Versioning
 
-This is version 0.1.0, the first release. The library follows
+This is version 0.2.0. The library follows
 [semantic versioning](https://semver.org). While the major version is 0, a minor release (such
-as 0.2.0) can change the library's interface, and a patch release (such as 0.1.1) never does.
+as 0.3.0) can change the library's interface, and a patch release (such as 0.2.1) never does.
 Each release is listed in the changelog, `CHANGELOG.md`, next to this README.
 
 New fields and endpoints in the API reach you without an upgrade. Unknown response fields are
